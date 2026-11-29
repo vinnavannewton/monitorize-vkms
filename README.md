@@ -98,6 +98,11 @@ Use the header package for your kernel instead of `linux-headers` when needed:
 | `linux-hardened` | `linux-hardened-headers` |
 
 Custom and AUR kernels need their corresponding header package.
+For kernels built with Clang/LLVM (including CachyOS LLVM/LTO variants),
+the installer detects the kernel toolchain from its build configuration and
+uses Kbuild's `LLVM=1` mode for the compatibility probes and DKMS module.
+Make sure the matching `clang`, `ld.lld`, and LLVM utilities are installed;
+GCC is not required for those kernels.
 
 ### Omarchy
 
