@@ -5,6 +5,7 @@ engine/session context before invoking the installed operations.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -218,10 +219,14 @@ def desktop_operation_installed(uid: int, session: str, operation: str, *, engin
             # their identities. 3s snapshot + 12s prepare fits the 18s control RPC.
             snapshot=helper._run_worker(uid,environment,dict(action='snapshot'),timeout=3)
             if snapshot.get('success') is not True:raise RuntimeError('Desktop snapshot failed before display preparation.')
-            if mode is not None and list(mode)!=value['mode']:
-                if capture_idle is not True:raise PermissionError('An idle authenticated desktop runner is required to resize.')
-                check()
-                value=runtime.change_reserved_mode(state=helper.STATE_DIRECTORY,connector=connector,lease=value,mode=mode)
+            if mode is not None:
+                from .boot_policy import validate_mode
+                requested=validate_mode(mode)
+                expected_digest=hashlib.sha256(runtime.generate_edid(*requested,'mon1')).hexdigest()
+                if requested!=value['mode'] or value['edid_sha256']!=expected_digest:
+                    if capture_idle is not True:raise PermissionError('An idle authenticated desktop runner is required to resize.')
+                    check()
+                    value=runtime.change_reserved_mode(state=helper.STATE_DIRECTORY,connector=connector,lease=value,mode=requested)
             def activate(output, remaining):
                 if remaining<=1:raise RuntimeError('Reserved output activation budget exhausted.')
                 return helper._run_worker(uid, environment, dict(action='activate', name=output['name'],

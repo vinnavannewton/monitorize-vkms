@@ -98,6 +98,45 @@ class TestEdidGenerator(unittest.TestCase):
                 with self.assertRaises(EdidError):
                     generate_edid(width, height, refresh)
 
+    def test_generate_edid_low_resolution_and_fractional_modes(self):
+        modes = [
+            (854, 480, 24.0),
+            (854, 480, 29.97),
+            (854, 480, 30.0),
+            (854, 480, 60.0),
+            (640, 360, 24.0),
+            (640, 360, 25.0),
+            (640, 360, 30.0),
+            (640, 360, 59.94),
+            (640, 360, 75.0),
+            (640, 360, 90.0),
+            (640, 360, 240.0),
+            (320, 240, 24.0),
+            (320, 240, 30.0),
+            (480, 854, 30.0),
+            (360, 640, 90.0),
+        ]
+        for width, height, refresh in modes:
+            with self.subTest(mode=f"{width}x{height}@{refresh}"):
+                edid = generate_edid(width, height, refresh)
+                timing = parse_preferred_timing(edid)
+                self.assertEqual((timing.width, timing.height), (width, height))
+                self.assertLessEqual(abs(timing.refresh_hz - refresh), 0.05)
+
+                # Range limits descriptor (0xFD) must enclose actual vertical and horizontal rates.
+                range_desc = edid[90:108]
+                self.assertEqual(range_desc[:4], b"\x00\x00\x00\xfd")
+                min_v, max_v, min_h, max_h = range_desc[5], range_desc[6], range_desc[7], range_desc[8]
+                h_rate_khz = timing.pixel_clock_khz / timing.h_total
+                self.assertLessEqual(min_v, timing.refresh_hz)
+                self.assertGreaterEqual(max_v, timing.refresh_hz)
+                self.assertLessEqual(min_h, h_rate_khz)
+                self.assertGreaterEqual(max_h, h_rate_khz)
+
+    def test_generate_edid_rejects_unrepresentable_tiny_mode(self):
+        with self.assertRaises(EdidError):
+            generate_edid(1, 1, 24.0)
+
 
 if __name__ == "__main__":
     unittest.main()

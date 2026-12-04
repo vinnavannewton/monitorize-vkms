@@ -296,16 +296,17 @@ def change_reserved_mode(*,state,connector,lease,mode):
     """Caller authenticates an idle desktop runner or holds capture quiescence."""
     from .boot_policy import validate_mode
     mode=validate_mode(mode);validate_protected(lease)
-    if mode==lease['mode']:return lease
-    if lease['phase']!='desktop':raise PermissionError('Only desktop mode may be resized.')
     edid=generate_edid(*mode,'mon1')  # Reject unsupported timing before any unplug.
+    digest=hashlib.sha256(edid).hexdigest()
+    if mode==lease['mode'] and lease['edid_sha256']==digest:return lease
+    if lease['phase']!='desktop':raise PermissionError('Only desktop mode may be resized.')
     connector_ready(connector)
     old_edid=(connector/'edid').read_bytes()
     if hashlib.sha256(old_edid).hexdigest()!=lease['edid_sha256']:
         raise PermissionError('Reserved EDID changed before resize.')
     if (connector/'status').read_text().strip()=='1':_output(lease)
     set_status(connector,'2')
-    updated=dict(lease,mode=mode,edid_sha256=hashlib.sha256(edid).hexdigest(),state='reserved')
+    updated=dict(lease,mode=mode,edid_sha256=digest,state='reserved')
     try:
         program_edid(connector,edid)
         write_lease(state,'mon1',updated)

@@ -43,6 +43,7 @@ class Timing:
 EDID_HEADER = b"\x00\xff\xff\xff\xff\xff\xff\x00"
 EDID_VENDOR_ATLANTIS = b"\x0c\xc7"  # PnP ID CFG
 EDID_VENDOR_LEGACY = b"\x35\xee"  # PnP ID MON
+MAX_REFRESH_DRIFT_HZ = 0.75
 
 
 def display_from_edid(edid: bytes) -> str | None:
@@ -116,8 +117,7 @@ def generate_cvt_timing(width: int, height: int, refresh_hz: float) -> Timing:
     h_sync_width = int(h_total * hsync_percentage / 100)
     h_sync_width -= h_sync_width % h_granularity
     h_sync_start = h_sync_end - h_sync_width
-    pixel_clock_khz = int(h_total * 1000.0 / hperiod_us)
-    pixel_clock_khz -= pixel_clock_khz % 250
+    pixel_clock_khz = round((h_total * v_total * refresh) / 10_000.0) * 10
 
     timing = Timing(
         width=width,
@@ -131,7 +131,7 @@ def generate_cvt_timing(width: int, height: int, refresh_hz: float) -> Timing:
         v_sync_start=height + min_v_porch,
         v_sync_end=height + min_v_porch + vsync,
     )
-    _validate_timing(timing)
+    _validate_timing(timing, requested_refresh=refresh)
     return timing
 
 
@@ -149,7 +149,7 @@ def _vertical_sync_width(width: int, height: int) -> int:
     return 10
 
 
-def _validate_timing(timing: Timing) -> None:
+def _validate_timing(timing: Timing, *, requested_refresh: float | None = None) -> None:
     h_blank = timing.h_total - timing.width
     v_blank = timing.v_total - timing.height
     h_sync_offset = timing.h_sync_start - timing.width
@@ -158,6 +158,11 @@ def _validate_timing(timing: Timing) -> None:
     v_sync_width = timing.v_sync_end - timing.v_sync_start
     if not (1 <= timing.pixel_clock_khz // 10 <= 0xFFFF):
         raise EdidError("Custom VKMS pixel clock does not fit an EDID detailed timing.")
+    if requested_refresh is not None and abs(timing.refresh_hz - requested_refresh) > MAX_REFRESH_DRIFT_HZ:
+        raise EdidError(
+            f"Custom VKMS timing refresh {timing.refresh_hz:.2f}Hz deviates too far "
+            f"from requested {requested_refresh:g}Hz."
+        )
     if not all(0 <= value <= 0xFFF for value in (timing.width, h_blank, timing.height, v_blank)):
         raise EdidError("Custom VKMS timing totals do not fit an EDID detailed timing.")
     if not (0 <= h_sync_offset <= 0x3FF and 1 <= h_sync_width <= 0x3FF):
@@ -214,7 +219,13 @@ def generate_edid(width: int, height: int, refresh_hz: float, display: str = "mo
     edid[54:72] = dtd
     # The product label is stable even if a desktop renames its DRM connector.
     edid[72:90] = _descriptor(0xFC, (label or display).encode("ascii", errors='replace') + b"\n")
-    edid[90:108] = _descriptor(0xFD, bytes((24, 240, 30, 255, max_pixel_clock_units, 0, 0, 0)))
+    h_rate_khz = timing.pixel_clock_khz / timing.h_total
+    if math.ceil(h_rate_khz) > 255:
+        raise EdidError("Custom VKMS horizontal scan rate exceeds the EDID range descriptor.")
+    min_v = max(1, min(24, math.floor(timing.refresh_hz)))
+    max_v = min(255, max(240, math.ceil(timing.refresh_hz)))
+    min_h = max(1, min(30, math.floor(h_rate_khz)))
+    edid[90:108] = _descriptor(0xFD, bytes((min_v, max_v, min_h, 255, max_pixel_clock_units, 0, 0, 0)))
     # KWin prefers an ASCII EISA descriptor over the required binary PNP ID.
     # An intentionally blank optional descriptor prevents KDE from prepending
     # the manufacturer code to the display model name.
