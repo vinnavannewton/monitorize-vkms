@@ -133,9 +133,17 @@ check_prerequisites() {
 	[[ -d /run/systemd/system ]] || die "This source installer requires a running systemd system and systemd-logind"
 	local missing=()
 	local command
-	for command in openssl dkms make gcc install modinfo depmod find sort flock nm grep cmp mktemp chmod mv chown systemctl loginctl setpriv modprobe readlink tr mkdir ln python3 pkexec pkcheck wlr-randr; do
+	for command in openssl dkms make install modinfo depmod find sort flock nm grep cmp mktemp chmod mv chown systemctl loginctl setpriv modprobe readlink tr mkdir ln python3 pkexec pkcheck wlr-randr; do
 		command -v "$command" >/dev/null || missing+=("$command")
 	done
+	if grep -h -q '^CONFIG_CC_IS_CLANG=y' \
+		"${KERNEL_BUILD_DIR}/.config" "${KERNEL_BUILD_DIR}/include/config/auto.conf" 2>/dev/null; then
+		for command in clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip; do
+			command -v "$command" >/dev/null || missing+=("$command (required by the running kernel's LLVM toolchain)")
+		done
+	else
+		command -v gcc >/dev/null || missing+=(gcc)
+	fi
 	python3 -I -c 'import dbus; import gi; gi.require_version("GLib", "2.0"); from gi.repository import GLib' >/dev/null 2>&1 || missing+=("python3-dbus and python3-gobject/gi")
 	if [[ -d /sys/firmware/efi ]] && ! command -v mokutil >/dev/null; then
 		missing+=("mokutil (required on EFI systems)")
