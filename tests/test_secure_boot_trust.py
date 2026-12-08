@@ -46,6 +46,21 @@ class EnrollmentTests(unittest.TestCase):
                             secure_boot.require_trusted_module('module')
                         enrollment.assert_not_called()
 
+    def test_issuer_signer_falls_back_to_org_and_email(self):
+        self.assertEqual(
+            secure_boot.issuer_signer('issuer=\n    organizationName = Org Key\n    commonName = CN Key\n'),
+            'CN Key',
+        )
+        self.assertEqual(
+            secure_boot.issuer_signer('issuer=\n    organizationName = Org Key\n    emailAddress = a@b.c\n'),
+            'Org Key',
+        )
+        self.assertEqual(
+            secure_boot.issuer_signer('issuer=\n    emailAddress = a@b.c\n'),
+            'a@b.c',
+        )
+        self.assertEqual(secure_boot.issuer_signer('issuer=\n    countryName = US\n'), '')
+
     def test_rejects_non_enrollment_unknown_and_errors(self):
         for code, output, error in [(1, CERT+' is not enrolled', ''),
                                     (0, CERT+' is blocked in dbx', ''),

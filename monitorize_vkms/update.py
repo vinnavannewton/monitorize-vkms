@@ -83,8 +83,22 @@ def update(source: str | None = None, *, reinstall: bool = False, uninstall: boo
         if uninstall:
             print('Monitorize VKMS uninstalled. Reboot to finish removal of the running module.')
             return 0
-        print(f"Monitorize VKMS {'reinstalled' if reinstall else 'updated'}. "
-              "Reboot to activate the installed module.")
+        action = "reinstalled" if reinstall else "updated"
+        use_color = (
+            sys.stdout.isatty()
+            and os.environ.get("TERM") != "dumb"
+            and not os.environ.get("NO_COLOR")
+        )
+        if use_color:
+            print(
+                f"\n\033[1;30;103m  [!] PLEASE REBOOT TO APPLY CHANGES [!]  \033[0m\n"
+                f"\033[1;33mMonitorize VKMS {action}. Reboot to activate the installed module (`sudo reboot`).\033[0m"
+            )
+        else:
+            print(
+                f"\n[!] PLEASE REBOOT TO APPLY CHANGES [!]\n"
+                f"Monitorize VKMS {action}. Reboot to activate the installed module (`sudo reboot`)."
+            )
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"{command.capitalize()} stopped: {exc}", file=sys.stderr)

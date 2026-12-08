@@ -171,6 +171,18 @@ if source_matches_installed; then exit 1; fi
         self.assertNotIn("remove_old_versions", main)
         self.assertIn("preserving it for manual repair", SOURCE)
 
+    def test_install_ends_with_prominent_reboot_notice(self):
+        main = SOURCE.split("main() {", 1)[1].split("\n}\n\nmain", 1)[0]
+        self.assertLess(main.index("Standalone CLI commands:"), main.index("print_reboot_notice"))
+        with TemporaryDirectory() as directory:
+            script = "set -euo pipefail\n" + function("print_reboot_notice") + "\nprint_reboot_notice\n"
+            result = subprocess.run(["bash", "-c", script, "test", directory],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("PLEASE REBOOT TO APPLY CHANGES", result.stdout)
+            self.assertIn("sudo reboot", result.stdout)
+            self.assertNotIn("\033[", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

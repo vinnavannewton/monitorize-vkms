@@ -550,6 +550,24 @@ rollback_failed_install() {
 	[[ "$WORK_DIR" && -d "$WORK_DIR" ]] && rm -rf -- "$WORK_DIR"
 }
 
+print_reboot_notice() {
+	local yellow="" badge="" bold="" reset=""
+	if [[ -t 1 && "${TERM:-}" != dumb && -z "${NO_COLOR:-}" ]]; then
+		yellow=$'\033[1;33m'
+		badge=$'\033[1;30;103m'
+		bold=$'\033[1m'
+		reset=$'\033[0m'
+	fi
+	printf '\n'
+	printf '%s============================================================%s\n' "$yellow" "$reset"
+	printf '  %s  [!] PLEASE REBOOT TO APPLY CHANGES [!]  %s\n' "$badge" "$reset"
+	printf '\n'
+	printf '  %sReboot required:%s Monitorize VKMS will not be active until\n' "$bold" "$reset"
+	printf '  you restart your system.\n'
+	printf '  Run:  %ssudo reboot%s\n' "$yellow" "$reset"
+	printf '%s============================================================%s\n' "$yellow" "$reset"
+}
+
 main() {
 	require_root
 	validate_metadata
@@ -593,7 +611,7 @@ main() {
 	printf '\n==========================================\n'
 	printf 'Monitorize VKMS installed safely\n'
 	printf '==========================================\n\n'
-	printf 'Stock VKMS state was preserved. Monitorize VKMS installed. Reboot required.\n'
+	printf 'Stock VKMS state was preserved.\n'
 	printf 'At the next boot the persistent DRM card is created before the display manager.\n\n'
 	printf 'Standalone CLI commands:\n'
 	printf '  monitorize-vkms doctor\n'
@@ -603,6 +621,7 @@ main() {
 	printf '  monitorize-vkms list\n'
 	printf '  monitorize-vkms status\n'
 	printf '  monitorize-vkms remove\n'
+	print_reboot_notice
 }
 
 main "$@"

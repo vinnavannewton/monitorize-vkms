@@ -49,6 +49,7 @@ systemctl daemon-reload
 %{_prefix}/lib/monitorize-vkms/
 %{_prefix}/libexec/monitorize-vkms/
 %{_prefix}/lib/systemd/system/monitorize-vkms*.service
+%{_prefix}/lib/systemd/system/monitorize-vkms*.timer
 %{_prefix}/lib/modprobe.d/monitorize-vkms.conf
 %{_datadir}/monitorize-vkms/
 %{_datadir}/dbus-1/system-services/io.github.vinnavannewton.MonitorizeVkms1.service

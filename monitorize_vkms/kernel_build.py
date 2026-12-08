@@ -15,10 +15,11 @@ import time
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from monitorize_vkms import __version__
-from monitorize_vkms.secure_boot import check_enrollment
+from monitorize_vkms.secure_boot import check_enrollment, issuer_signer
 
 STATE = Path('/var/lib/monitorize-vkms/kernel-builds')
 MODULES = Path('/lib/modules')
+DKMS_TREE = Path('/var/lib/dkms/monitorize-vkms')
 SOURCE = Path('/usr/src') / ('monitorize-vkms-' + __version__)
 
 
@@ -90,21 +91,6 @@ def fingerprint(headers):
     return digest.hexdigest()
 
 
-def autoload_disabled():
-    # A global admin setting can load modules as a side effect of DKMS install.
-    # Defer rather than modifying global policy or depending on DKMS internals.
-    files = [Path('/etc/dkms/framework.conf')]
-    files.extend(Path('/etc/dkms/framework.conf.d').glob('*.conf'))
-    for path in files:
-        if not path.is_file():
-            continue
-        for line in path.read_text().splitlines():
-            if re.match(r'\s*(?:export\s+)?modprobe_on_install\s*=', line):
-                if not re.fullmatch(r"\s*modprobe_on_install\s*=\s*(?:''|\"\")?\s*(?:#.*)?", line):
-                    return False
-    return True
-
-
 def signing_check(module):
     if not Path('/sys/firmware/efi').exists():
         return
@@ -121,9 +107,19 @@ def signing_check(module):
         if not certificate.is_file():
             continue
         text = run('openssl', 'x509', '-inform', 'DER', '-in', str(certificate),
-                   '-noout', '-ext', 'subjectKeyIdentifier', timeout=10)
+                   '-noout', '-serial', '-issuer', '-nameopt', 'multiline',
+                   '-ext', 'subjectKeyIdentifier', timeout=10)
         identifiers = re.findall(r'(?:[0-9A-Fa-f]{2}:){7,}[0-9A-Fa-f]{2}', text)
-        if key and any(value.replace(':', '').lower() == key for value in identifiers):
+        matches_key_id = bool(key and any(value.replace(':', '').lower() == key for value in identifiers))
+        # kmod may report the PKCS#7 issuer and serial instead of the key ID.
+        serial = re.search(r'^serial=([0-9a-f]+)$', text, re.MULTILINE | re.IGNORECASE)
+        signer = issuer_signer(text)
+        matches_issuer_serial = bool(
+            key and re.fullmatch(r'[0-9a-f]+', key)
+            and serial and signer and int(serial[1], 16) == int(key, 16)
+            and run('modinfo', '-F', 'signer', module, timeout=10) == signer
+        )
+        if matches_key_id or matches_issuer_serial:
             check_enrollment(certificate)
             return
     raise RuntimeError('Secure Boot: enroll the certificate matching the module signing key; custom signing configuration requires manual verification')
@@ -145,9 +141,6 @@ def prepare(kernel):
         if old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
             value.update(state='build_failed', detail=old.get('detail', 'Build failed'))
             return
-        if not autoload_disabled():
-            value.update(state='needs_attention', detail='DKMS modprobe_on_install must be empty for unattended preparation')
-            return
         # Already installed modules are preserved, never force-replaced by this worker.
         try:
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
@@ -161,13 +154,17 @@ def prepare(kernel):
             except RuntimeError:
                 value['state'] = 'build_failed'
                 raise
-            candidates = list((Path('/var/lib/dkms/monitorize-vkms') / __version__ / kernel).glob('*/module/monitorize_vkms.ko*'))
+            candidates = list((DKMS_TREE / __version__ / kernel).glob('*/module/monitorize_vkms.ko*'))
             if len(candidates) != 1:
                 raise RuntimeError('Cannot identify signed DKMS artifact')
             signing_check(str(candidates[0]))
             value['state'] = 'installing'
             save(kernel, value)
-            run('dkms', 'install', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel)
+            # Clear modprobe_on_install per invocation so distro defaults in
+            # /etc/dkms/framework.conf never load modules or restart
+            # systemd-modules-load during unattended preparation.
+            run('dkms', 'install', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
+                '--directive', 'modprobe_on_install=')
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
         if not any(part in module for part in ('/extra/', '/updates/')):
             raise RuntimeError('Unexpected external module installation path')

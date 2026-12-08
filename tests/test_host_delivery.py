@@ -61,3 +61,4 @@ class WlrDependencyDeliveryTests(unittest.TestCase):
         self.assertIn('wlr-randr',control.split('\n\n',1)[0])
         rpm=(ROOT/'packaging/rpm/monitorize-vkms.spec').read_text()
         self.assertRegex(rpm,r'(?m)^Requires:.*\bwlr-randr\b')
+        self.assertIn('monitorize-vkms*.timer', rpm)

@@ -28,6 +28,15 @@ def check_enrollment(certificate, *, execute=subprocess.run):
                        f'{detail or "no enrollment evidence"}')
 
 
+def issuer_signer(text):
+    """Extract the signer label kmod derives from an X.509 issuer DN."""
+    for field in ('commonName', 'organizationName', 'emailAddress'):
+        match = re.search(rf'^\s*{field}\s*=\s*(.+)$', text, re.MULTILINE)
+        if match:
+            return match[1].strip()
+    return ''
+
+
 def require_trusted_module(module):
     def command(*args):
         result = subprocess.run(list(args), capture_output=True, text=True, check=True, timeout=10)
@@ -45,10 +54,10 @@ def require_trusted_module(module):
         matches_key_id = any(value.replace(':', '').lower() == key for value in identifiers)
         # kmod may report the PKCS#7 issuer and serial instead of the key ID.
         serial = re.search(r'^serial=([0-9a-f]+)$', text, re.MULTILINE | re.IGNORECASE)
-        issuer_cn = re.search(r'^\s*commonName\s*=\s*(.+)$', text, re.MULTILINE)
+        signer = issuer_signer(text)
         matches_issuer_serial = (
-            serial and issuer_cn and int(serial[1], 16) == int(key, 16)
-            and command('modinfo', '-F', 'signer', module) == issuer_cn[1].strip()
+            serial and signer and int(serial[1], 16) == int(key, 16)
+            and command('modinfo', '-F', 'signer', module) == signer
         )
         if matches_key_id or matches_issuer_serial:
             check_enrollment(name)

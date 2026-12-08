@@ -96,6 +96,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(result, 0, errors)
         self.assertEqual((self.checkout / "new-file").read_text(), "new release")
         self.assertEqual(self.calls[-1], ["sudo", "--", str(self.checkout / "install.sh")])
+        self.assertIn("PLEASE REBOOT TO APPLY CHANGES", output)
         self.assertIn("Reboot to activate", output)
 
     def test_unchanged_source_still_updates_installed_files(self):
@@ -114,6 +115,7 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse((self.checkout / "new-file").exists())
         self.assertFalse(any("fetch" in call or "merge" in call for call in self.calls))
         self.assertEqual(self.calls[-1][0], "sudo")
+        self.assertIn("PLEASE REBOOT TO APPLY CHANGES", output)
         self.assertIn("reinstalled", output)
 
     def test_source_override_for_missing_record(self):
