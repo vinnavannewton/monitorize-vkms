@@ -22,6 +22,7 @@ def stage_host_assets(destination: Path) -> None:
         'monitorize_vkms/helper.py': ('usr/libexec/monitorize-vkms/monitorize-vkms-helper', 0o755),
         'monitorize_vkms/dbus_service.py': ('usr/libexec/monitorize-vkms/monitorize-vkms-dbus-service', 0o755),
         'scripts/monitorize-vkms-bootstrap.sh': ('usr/libexec/monitorize-vkms/monitorize-vkms-bootstrap', 0o755),
+        'hooks/monitorize-vkms-kernel-hook': ('usr/libexec/monitorize-vkms/monitorize-vkms-kernel-hook', 0o755),
         'scripts/monitorize-vkms-cli': ('usr/bin/monitorize-vkms', 0o755),
         'systemd/monitorize-vkms.service': ('usr/lib/systemd/system/monitorize-vkms.service', 0o644),
         'systemd/monitorize-vkms-bootstrap.service': ('usr/lib/systemd/system/monitorize-vkms-bootstrap.service', 0o644),

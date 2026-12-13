@@ -26,7 +26,10 @@ bash -n \
 	"${ROOT}/scripts/monitorize-vkms-bootstrap.sh" \
 	"${ROOT}/scripts/verify-install.sh" \
 	"${ROOT}/scripts/probe-drm-atomic-api.sh" \
-	"${ROOT}/scripts/monitorize-vkms-cli"
+	"${ROOT}/scripts/monitorize-vkms-cli" \
+	"${ROOT}/hooks/45-monitorize-vkms.install" \
+	"${ROOT}/hooks/zz-monitorize-vkms-kernel" \
+	"${ROOT}/hooks/monitorize-vkms-kernel-hook"
 
 for package_manager in dnf apt apt-get pacman zypper; do
 	if grep -Eq "^[[:space:]]*(sudo[[:space:]]+)?${package_manager}[[:space:]]" "${ROOT}/install.sh"; then
@@ -51,7 +54,12 @@ assert_contains "${ROOT}/uninstall.sh" 'restore_legacy_original_modules'
 assert_contains "${ROOT}/monitorize_vkms/verification.py" 'Stock VKMS preserved'
 assert_contains "${ROOT}/install.sh" 'install_bootstrap_service'
 assert_contains "${ROOT}/install.sh" 'install_cli_and_tools'
+assert_contains "${ROOT}/install.sh" 'install_kernel_hooks'
 assert_contains "${ROOT}/uninstall.sh" 'remove_cli_and_tools'
+assert_contains "${ROOT}/hooks/45-monitorize-vkms.install" 'exit 0'
+assert_contains "${ROOT}/hooks/zz-monitorize-vkms-kernel" 'exit 0'
+assert_contains "${ROOT}/hooks/monitorize-vkms-kernel-hook" 'exit 0'
+assert_not_contains "${ROOT}/packaging/arch/75-monitorize-vkms.hook" 'AbortOnFail'
 assert_contains "${ROOT}/packaging/io.github.vinnavannewton.monitorize-vkms.policy" 'monitorize-vkms-helper'
 assert_contains "${ROOT}/packaging/io.github.vinnavannewton.monitorize-vkms.policy" 'org.freedesktop.policykit.exec.argv1">create-custom'
 assert_contains "${ROOT}/packaging/io.github.vinnavannewton.monitorize-vkms.policy" 'org.freedesktop.policykit.exec.argv1">destroy'

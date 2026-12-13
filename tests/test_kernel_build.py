@@ -1,9 +1,22 @@
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 from monitorize_vkms import kernel_build as worker
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _make_complete_headers(root, kernel, marker='include/generated/utsrelease.h'):
+    build_dir = root / kernel / 'build'
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / 'Makefile').touch()
+    marker_path = build_dir / marker
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    marker_path.touch()
 
 
 class KernelBuildTests(unittest.TestCase):
@@ -14,11 +27,32 @@ class KernelBuildTests(unittest.TestCase):
                 self.assertEqual(save.call_args.args[1]['state'], 'waiting_headers')
                 run.assert_not_called()
 
-    def test_compile_failure_never_installs(self):
+    def test_partial_headers_without_generated_metadata_waits_for_headers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'future/build').mkdir(parents=True)
             (root / 'future/build/Makefile').touch()
+            with patch.object(worker, 'MODULES', root), patch.object(worker, 'save') as save, patch.object(worker, 'run') as run:
+                worker.prepare('future')
+                self.assertEqual(save.call_args.args[1]['state'], 'waiting_headers')
+                run.assert_not_called()
+
+    def test_headers_with_auto_conf_are_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _make_complete_headers(root, 'future', marker='include/config/auto.conf')
+            def command(*args, **kwargs):
+                if args[:3] == ('modinfo', '-k', 'future'):
+                    return '/lib/modules/future/extra/monitorize_vkms.ko.xz'
+                return 'future SMP'
+            with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), patch.object(worker, 'fingerprint', return_value='hash'), patch.object(worker, 'signing_check'), patch.object(worker, 'save') as save, patch.object(worker, 'run', side_effect=command):
+                worker.prepare('future')
+                self.assertEqual(save.call_args.args[1]['state'], 'prepared')
+
+    def test_compile_failure_never_installs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _make_complete_headers(root, 'future')
             def command(*args, **kwargs):
                 raise RuntimeError('compile failed')
             with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), patch.object(worker, 'fingerprint', return_value='hash'), patch.object(worker, 'save') as save, patch.object(worker, 'run', side_effect=command) as run:
@@ -47,8 +81,7 @@ class KernelBuildTests(unittest.TestCase):
     def test_prepared_artifact_is_checked_without_build_or_load(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'future/build').mkdir(parents=True)
-            (root / 'future/build/Makefile').touch()
+            _make_complete_headers(root, 'future')
             def command(*args, **kwargs):
                 if args[:3] == ('modinfo', '-k', 'future'):
                     return '/lib/modules/future/extra/monitorize_vkms.ko.xz'
@@ -58,7 +91,7 @@ class KernelBuildTests(unittest.TestCase):
                 self.assertEqual(save.call_args.args[1]['state'], 'prepared')
                 self.assertFalse(any(call.args[0] in ('dkms', 'modprobe', 'systemctl') for call in run.call_args_list))
 
-    def test_install_disables_modprobe_on_install_per_invocation(self):
+    def test_install_disables_modprobe_on_install_and_post_transaction_per_invocation(self):
         for installed_path in (
             '/lib/modules/future/extra/monitorize_vkms.ko.xz',
             '/lib/modules/future/updates/dkms/monitorize_vkms.ko.zst',
@@ -66,8 +99,7 @@ class KernelBuildTests(unittest.TestCase):
         ):
             with self.subTest(installed_path=installed_path), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                (root / 'future/build').mkdir(parents=True)
-                (root / 'future/build/Makefile').touch()
+                _make_complete_headers(root, 'future')
                 dkms_tree = root / 'dkms'
                 built = dkms_tree / worker.__version__ / 'future/x86_64/module/monitorize_vkms.ko.xz'
                 built.parent.mkdir(parents=True)
@@ -92,14 +124,19 @@ class KernelBuildTests(unittest.TestCase):
                      patch.object(worker, 'signing_check'), \
                      patch.object(worker, 'save') as save, \
                      patch.object(worker, 'run', side_effect=command) as run:
-                    worker.prepare('future')
+                    worker.prepare('future', timeout=120)
                     self.assertEqual(save.call_args.args[1]['state'], 'prepared')
-                    install_calls = [call.args for call in run.call_args_list if call.args[:2] == ('dkms', 'install')]
+                    build_calls = [call for call in run.call_args_list if call.args[:2] == ('dkms', 'build')]
+                    self.assertEqual(len(build_calls), 1)
+                    self.assertEqual(build_calls[0].kwargs.get('timeout'), 120)
+                    install_calls = [call for call in run.call_args_list if call.args[:2] == ('dkms', 'install')]
                     self.assertEqual(
-                        install_calls,
+                        [call.args for call in install_calls],
                         [('dkms', 'install', '-m', 'monitorize-vkms', '-v', worker.__version__,
-                          '-k', 'future', '--directive', 'modprobe_on_install=')],
+                          '-k', 'future', '--directive', 'modprobe_on_install=',
+                          '--directive', 'post_transaction=')],
                     )
+                    self.assertEqual(install_calls[0].kwargs.get('timeout'), 120)
 
     def test_worker_uses_shared_enrollment_check_for_matching_key(self):
         key = 'AA:BB:CC:DD:EE:FF:00:11'
@@ -135,3 +172,174 @@ class KernelBuildTests(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, 'Secure Boot'):
                             worker.signing_check('module')
                         enrollment.assert_not_called()
+
+    def test_save_skips_rewrite_when_only_updated_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_dir = Path(directory)
+            record = dict(kernel='6.18.0', version=worker.__version__, updated=100,
+                          state='prepared', detail='ok', fingerprint='abc')
+            with patch.object(worker, 'STATE', state_dir), patch.object(worker, 'trusted_directory'):
+                worker.save('6.18.0', record)
+                target = state_dir / '6.18.0.json'
+                first_inode = target.stat().st_ino
+                first_contents = target.read_text()
+                worker.save('6.18.0', {**record, 'updated': 200})
+                self.assertEqual(target.stat().st_ino, first_inode)
+                self.assertEqual(target.read_text(), first_contents)
+                worker.save('6.18.0', {**record, 'updated': 300, 'state': 'needs_attention'})
+                self.assertEqual(json.loads(target.read_text())['state'], 'needs_attention')
+
+    def test_cli_kernel_and_timeout_prepare_only_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '6.18.0').mkdir()
+            (root / '6.18.1').mkdir()
+            rfd, wfd = os.pipe()
+            os.close(wfd)
+            with patch.object(worker, 'MODULES', root), \
+                 patch.object(worker.os, 'geteuid', return_value=0), \
+                 patch.object(worker, 'maintenance_lock', return_value=rfd), \
+                 patch.object(worker, 'trusted_directory'), \
+                 patch.object(worker, 'prepare') as prepare:
+                rc = worker.main(['--kernel', '6.18.1', '--timeout', '120'])
+                self.assertEqual(rc, 0)
+                prepare.assert_called_once_with('6.18.1', timeout=120)
+
+    def test_cli_invalid_kernel_rejected(self):
+        with self.assertRaises(ValueError):
+            worker.parse_args(['--kernel', '../escape'])
+        with self.assertRaises(ValueError):
+            worker.parse_args(['--prune-kernel', '/etc/passwd'])
+
+    def test_cli_prune_kernel_deletes_record_and_ignores_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_dir = Path(directory)
+            record = state_dir / '6.17.9.json'
+            record.write_text('{"state": "prepared"}')
+            for _ in range(2):
+                rfd, wfd = os.pipe()
+                os.close(wfd)
+                with patch.object(worker, 'STATE', state_dir), \
+                     patch.object(worker.os, 'geteuid', return_value=0), \
+                     patch.object(worker, 'maintenance_lock', return_value=rfd), \
+                     patch.object(worker, 'trusted_directory'):
+                    rc = worker.main(['--prune-kernel', '6.17.9'])
+                    self.assertEqual(rc, 0)
+                    self.assertFalse(record.exists())
+
+    def test_main_exits_zero_on_lock_contention(self):
+        with patch.object(worker.os, 'geteuid', return_value=0), \
+             patch.object(worker, 'maintenance_lock', side_effect=BlockingIOError('locked')), \
+             patch.object(worker, 'prepare') as prepare:
+            rc = worker.main(['--kernel', '6.18.1'])
+            self.assertEqual(rc, 0)
+            prepare.assert_not_called()
+
+    def test_maintenance_lock_retries_until_released(self):
+        rfd, wfd = os.pipe()
+        os.close(wfd)
+        stat_result = os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        attempts = {'count': 0}
+
+        def fake_flock(fd, flags):
+            attempts['count'] += 1
+            if attempts['count'] < 2:
+                raise BlockingIOError('busy')
+
+        with patch.object(worker.os, 'open', return_value=rfd), \
+             patch.object(worker.os, 'fstat', return_value=stat_result), \
+             patch.object(worker.fcntl, 'flock', side_effect=fake_flock), \
+             patch.object(worker.time, 'sleep'):
+            fd = worker.maintenance_lock(wait_seconds=1.0, poll_interval=0.01)
+            self.assertEqual(fd, rfd)
+            self.assertEqual(attempts['count'], 2)
+            os.close(fd)
+
+    def test_ordered_kernels_prioritizes_unprepared_newest_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('6.17.2', '6.18.10', '6.18.2', '6.19.1'):
+                (root / name).mkdir()
+            (root / '6.18.10/extra').mkdir(parents=True)
+            (root / '6.18.10/extra/monitorize_vkms.ko.xz').touch()
+            (root / '6.17.2/updates/dkms').mkdir(parents=True)
+            (root / '6.17.2/updates/dkms/monitorize_vkms.ko.zst').touch()
+            with patch.object(worker, 'MODULES', root):
+                self.assertEqual(worker.ordered_kernels(), ['6.19.1', '6.18.2', '6.18.10', '6.17.2'])
+
+    def test_hook_scripts_always_exit_zero_even_when_worker_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log_file = root / 'calls.log'
+            failing_worker = root / 'failing_worker.py'
+            failing_worker.write_text(
+                'import sys\n'
+                f'with open({str(log_file)!r}, "a") as f:\n'
+                '    f.write(" ".join(sys.argv[1:]) + "\\n")\n'
+                'raise SystemExit(1)\n'
+            )
+
+            def prepare_hook(src_rel, dst_rel):
+                dst = root / dst_rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                content = (ROOT / src_rel).read_text().replace(
+                    '/usr/lib/monitorize-vkms/monitorize_vkms/kernel_build.py',
+                    str(failing_worker),
+                )
+                dst.write_text(content)
+                dst.chmod(0o755)
+                return dst
+
+            fedora_hook = prepare_hook('hooks/45-monitorize-vkms.install', '45-monitorize-vkms.install')
+            deb_postinst = prepare_hook('hooks/zz-monitorize-vkms-kernel', 'postinst.d/zz-monitorize-vkms')
+            deb_postrm = prepare_hook('hooks/zz-monitorize-vkms-kernel', 'postrm.d/zz-monitorize-vkms')
+            arch_hook = prepare_hook('hooks/monitorize-vkms-kernel-hook', 'monitorize-vkms-kernel-hook')
+
+            for cmd in (
+                [str(fedora_hook), 'add', '6.18.5-fc45'],
+                [str(fedora_hook), 'remove', '6.17.1-fc45'],
+                [str(deb_postinst), '6.18.5-ubuntu'],
+                [str(deb_postrm), '6.17.1-ubuntu'],
+                [str(arch_hook)],
+            ):
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, f'{cmd} failed: {result.stderr}')
+
+            calls = log_file.read_text().splitlines()
+            self.assertEqual(calls, [
+                '--kernel 6.18.5-fc45 --timeout 120',
+                '--prune-kernel 6.17.1-fc45',
+                '--kernel 6.18.5-ubuntu --timeout 120',
+                '--prune-kernel 6.17.1-ubuntu',
+                '--timeout 120',
+            ])
+
+    def test_build_timeout_is_retried_on_subsequent_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_dir = root / 'state'
+            headers = root / 'modules/6.18.5/build'
+            (headers / 'include/generated').mkdir(parents=True)
+            (headers / 'Makefile').write_text('VERSION = 6\n')
+            (headers / 'include/generated/utsrelease.h').write_text('#define UTS_RELEASE "6.18.5"\n')
+            calls = []
+
+            def fake_run(*args, timeout=600):
+                calls.append((args[:2], timeout))
+                if args[:2] == ('modinfo', '-k'):
+                    raise RuntimeError('not found')
+                if args[:2] == ('dkms', 'build'):
+                    raise RuntimeError('Command timed out: dkms')
+                return ''
+
+            with patch.object(worker, 'STATE', state_dir), \
+                 patch.object(worker, 'MODULES', root / 'modules'), \
+                 patch.object(worker, 'trusted_directory'), \
+                 patch.object(worker, 'fingerprint', return_value='fp-timeout'), \
+                 patch.object(worker, 'run', side_effect=fake_run):
+                worker.prepare('6.18.5', timeout=120)
+                first = json.loads((state_dir / '6.18.5.json').read_text())
+                self.assertEqual(first['state'], 'needs_attention')
+                worker.prepare('6.18.5', timeout=600)
+                build_calls = [item for item in calls if item[0] == ('dkms', 'build')]
+                self.assertEqual(build_calls, [(('dkms', 'build'), 120), (('dkms', 'build'), 600)])

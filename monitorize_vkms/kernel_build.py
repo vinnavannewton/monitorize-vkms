@@ -1,4 +1,5 @@
-"""Prepare installed kernels without joining an OS package transaction."""
+"""Prepare installed kernels safely via fail-open hooks or background timer."""
+import argparse
 import fcntl
 import hashlib
 import json
@@ -21,6 +22,10 @@ STATE = Path('/var/lib/monitorize-vkms/kernel-builds')
 MODULES = Path('/lib/modules')
 DKMS_TREE = Path('/var/lib/dkms/monitorize-vkms')
 SOURCE = Path('/usr/src') / ('monitorize-vkms-' + __version__)
+KERNEL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+~-]{0,200}')
+DEFAULT_TIMEOUT = 600
+LOCK_WAIT_SECONDS = 5.0
+LOCK_POLL_INTERVAL = 0.25
 
 
 def run(*args, timeout=600):
@@ -47,24 +52,44 @@ def trusted_directory(path):
             raise ValueError('Unsafe maintenance directory: ' + str(entry))
 
 
-def maintenance_lock():
+def maintenance_lock(wait_seconds=LOCK_WAIT_SECONDS, poll_interval=LOCK_POLL_INTERVAL):
     fd = os.open('/run/lock/monitorize-vkms-maintenance.lock',
                  os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         os.close(fd)
         raise ValueError('Unsafe maintenance lock')
+    deadline = time.monotonic() + max(0.0, float(wait_seconds))
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(poll_interval, remaining))
     except BaseException:
         os.close(fd)
         raise
-    return fd
+
+
+def _state_signature(record):
+    return {key: item for key, item in record.items() if key != 'updated'}
 
 
 def save(kernel, value):
     STATE.mkdir(parents=True, exist_ok=True)
     trusted_directory(STATE)
+    target = STATE / (kernel + '.json')
+    if target.exists() and not target.is_symlink():
+        try:
+            existing = json.loads(target.read_text())
+        except (OSError, ValueError):
+            existing = None
+        if isinstance(existing, dict) and _state_signature(existing) == _state_signature(value):
+            return
     fd, name = tempfile.mkstemp(dir=STATE, prefix='.state-')
     try:
         with os.fdopen(fd, 'w') as stream:
@@ -72,9 +97,64 @@ def save(kernel, value):
             stream.flush()
             os.fsync(stream.fileno())
             os.fchmod(stream.fileno(), 0o644)
-        os.replace(name, STATE / (kernel + '.json'))
+        os.replace(name, target)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def validate_kernel_name(kernel):
+    if not isinstance(kernel, str) or not KERNEL_RE.fullmatch(kernel):
+        raise ValueError('Invalid kernel version: ' + repr(kernel))
+    return kernel
+
+
+def headers_ready(headers):
+    return (
+        (headers / 'Makefile').is_file()
+        and (
+            (headers / 'include/generated/utsrelease.h').is_file()
+            or (headers / 'include/config/auto.conf').is_file()
+        )
+    )
+
+
+def prune_kernel(kernel):
+    validate_kernel_name(kernel)
+    if not STATE.exists():
+        return
+    trusted_directory(STATE)
+    (STATE / (kernel + '.json')).unlink(missing_ok=True)
+
+
+def _version_sort_key(name):
+    parts = re.split(r'([0-9]+)', name)
+    return tuple((1, int(part)) if part.isdigit() else (0, part) for part in parts if part)
+
+
+def _has_installed_module(kernel):
+    base = MODULES / kernel
+    return any(
+        any(base.glob(pattern))
+        for pattern in (
+            'extra/monitorize_vkms.ko*',
+            'updates/monitorize_vkms.ko*',
+            'updates/dkms/monitorize_vkms.ko*',
+        )
+    )
+
+
+def ordered_kernels():
+    unprepared = []
+    installed = []
+    for target in MODULES.iterdir():
+        if KERNEL_RE.fullmatch(target.name) and target.is_dir():
+            if _has_installed_module(target.name):
+                installed.append(target.name)
+            else:
+                unprepared.append(target.name)
+    unprepared.sort(key=_version_sort_key, reverse=True)
+    installed.sort(key=_version_sort_key, reverse=True)
+    return unprepared + installed
 
 
 def fingerprint(headers):
@@ -125,11 +205,12 @@ def signing_check(module):
     raise RuntimeError('Secure Boot: enroll the certificate matching the module signing key; custom signing configuration requires manual verification')
 
 
-def prepare(kernel):
+def prepare(kernel, *, timeout=DEFAULT_TIMEOUT):
+    validate_kernel_name(kernel)
     headers = MODULES / kernel / 'build'
     value = dict(kernel=kernel, version=__version__, updated=int(time.time()), state='queued')
     try:
-        if not (headers / 'Makefile').is_file():
+        if not headers_ready(headers):
             value.update(state='waiting_headers', detail='Install matching kernel development files')
             return
         stamp = fingerprint(headers)
@@ -150,9 +231,11 @@ def prepare(kernel):
             value['state'] = 'building'
             save(kernel, value)
             try:
-                run('dkms', 'build', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel, '--directive', 'parallel_jobs=2')
-            except RuntimeError:
-                value['state'] = 'build_failed'
+                run('dkms', 'build', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
+                    '--directive', 'parallel_jobs=2', timeout=timeout)
+            except RuntimeError as error:
+                if not str(error).startswith('Command timed out:'):
+                    value['state'] = 'build_failed'
                 raise
             candidates = list((DKMS_TREE / __version__ / kernel).glob('*/module/monitorize_vkms.ko*'))
             if len(candidates) != 1:
@@ -160,11 +243,14 @@ def prepare(kernel):
             signing_check(str(candidates[0]))
             value['state'] = 'installing'
             save(kernel, value)
-            # Clear modprobe_on_install per invocation so distro defaults in
-            # /etc/dkms/framework.conf never load modules or restart
-            # systemd-modules-load during unattended preparation.
+            # Clear modprobe_on_install and post_transaction per invocation so
+            # distro defaults in /etc/dkms/framework.conf never load modules,
+            # restart systemd-modules-load, or regenerate all initramfs images
+            # during unattended preparation.
             run('dkms', 'install', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
-                '--directive', 'modprobe_on_install=')
+                '--directive', 'modprobe_on_install=',
+                '--directive', 'post_transaction=',
+                timeout=timeout)
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
         if not any(part in module for part in ('/extra/', '/updates/')):
             raise RuntimeError('Unexpected external module installation path')
@@ -181,18 +267,47 @@ def prepare(kernel):
         save(kernel, value)
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--kernel', help='Prepare only the specified kernel version.')
+    mode.add_argument('--prune-kernel', help='Remove the stored build record for a removed kernel version.')
+    parser.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT,
+                        help='Per-command timeout in seconds for DKMS build/install.')
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error('--timeout must be a positive integer')
+    if args.kernel is not None:
+        validate_kernel_name(args.kernel)
+    if args.prune_kernel is not None:
+        validate_kernel_name(args.prune_kernel)
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     if os.geteuid() != 0:
         raise PermissionError('Kernel maintenance requires root')
-    fd = maintenance_lock()
     try:
+        fd = maintenance_lock()
+    except BlockingIOError:
+        print('Another monitorize-vkms maintenance task holds the lock; skipping.', file=sys.stderr)
+        return 0
+    try:
+        if args.prune_kernel:
+            prune_kernel(args.prune_kernel)
+            return 0
         trusted_directory(SOURCE)
-        for target in sorted(MODULES.iterdir()):
-            if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+~-]{0,200}', target.name) and target.is_dir():
-                prepare(target.name)
+        if args.kernel:
+            if (MODULES / args.kernel).is_dir():
+                prepare(args.kernel, timeout=args.timeout)
+            return 0
+        for kernel in ordered_kernels():
+            prepare(kernel, timeout=args.timeout)
+        return 0
     finally:
         os.close(fd)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

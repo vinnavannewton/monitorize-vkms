@@ -48,6 +48,16 @@ readonly CLI_SOURCE="${REPOSITORY_DIR}/scripts/monitorize-vkms-cli"
 readonly CLI_PATH="/usr/bin/monitorize-vkms"
 readonly PYTHON_LIB_DIR="/usr/lib/monitorize-vkms"
 readonly CAPABILITIES_PATH="/usr/share/monitorize-vkms/capabilities.json"
+readonly KERNEL_HOOK_HELPER_SOURCE="${REPOSITORY_DIR}/hooks/monitorize-vkms-kernel-hook"
+readonly KERNEL_HOOK_HELPER_PATH="/usr/libexec/monitorize-vkms/monitorize-vkms-kernel-hook"
+readonly FEDORA_KERNEL_HOOK_SOURCE="${REPOSITORY_DIR}/hooks/45-monitorize-vkms.install"
+readonly FEDORA_KERNEL_HOOK_PATH="/etc/kernel/install.d/45-monitorize-vkms.install"
+readonly DEBIAN_KERNEL_HOOK_SOURCE="${REPOSITORY_DIR}/hooks/zz-monitorize-vkms-kernel"
+readonly DEBIAN_POSTINST_HOOK_PATH="/etc/kernel/postinst.d/zz-monitorize-vkms"
+readonly DEBIAN_HEADER_POSTINST_HOOK_PATH="/etc/kernel/header_postinst.d/zz-monitorize-vkms"
+readonly DEBIAN_POSTRM_HOOK_PATH="/etc/kernel/postrm.d/zz-monitorize-vkms"
+readonly ARCH_ALPM_HOOK_SOURCE="${REPOSITORY_DIR}/packaging/arch/75-monitorize-vkms.hook"
+readonly ARCH_ALPM_HOOK_PATH="/etc/pacman.d/hooks/75-monitorize-vkms.hook"
 
 DISTRO_FAMILY=""
 DISTRO_NAME="Linux"
@@ -453,6 +463,26 @@ install_cli_and_tools() {
 	log "Installed standalone CLI: ${CLI_PATH}"
 }
 
+install_kernel_hooks() {
+	install -D -o root -g root -m 0755 "$KERNEL_HOOK_HELPER_SOURCE" "$KERNEL_HOOK_HELPER_PATH"
+	case "$DISTRO_FAMILY" in
+		fedora|suse)
+			install -D -o root -g root -m 0755 "$FEDORA_KERNEL_HOOK_SOURCE" "$FEDORA_KERNEL_HOOK_PATH"
+			log "Installed fail-open kernel-install hook: ${FEDORA_KERNEL_HOOK_PATH}"
+			;;
+		debian)
+			install -D -o root -g root -m 0755 "$DEBIAN_KERNEL_HOOK_SOURCE" "$DEBIAN_POSTINST_HOOK_PATH"
+			install -D -o root -g root -m 0755 "$DEBIAN_KERNEL_HOOK_SOURCE" "$DEBIAN_HEADER_POSTINST_HOOK_PATH"
+			install -D -o root -g root -m 0755 "$DEBIAN_KERNEL_HOOK_SOURCE" "$DEBIAN_POSTRM_HOOK_PATH"
+			log "Installed fail-open kernel hooks in /etc/kernel/{postinst.d,header_postinst.d,postrm.d}"
+			;;
+		arch)
+			install -D -o root -g root -m 0644 "$ARCH_ALPM_HOOK_SOURCE" "$ARCH_ALPM_HOOK_PATH"
+			log "Installed fail-open pacman hook: ${ARCH_ALPM_HOOK_PATH}"
+			;;
+	esac
+}
+
 backup_one_target() {
 	local target="$1" index backup existing
 	for existing in "${BACKUP_TARGETS[@]}"; do [[ "$existing" == "$target" ]] && return 0; done
@@ -473,9 +503,23 @@ backup_install_targets() {
 	for target in "$MODPROBE_CONFIG" "$CONFIG_BACKUP" "$BOOTSTRAP_PATH" "$BOOTSTRAP_UNIT_PATH" \
 		"$HELPER_PATH" "$AUTHORIZATION_PATH" "$DBUS_PATH" "$DBUS_UNIT_PATH" "$DBUS_ACTIVATION_PATH" "$DBUS_POLICY_PATH" "$DBUS_INTERFACE_PATH" \
 		"$POLKIT_POLICY_PATH" "$CLI_PATH" "$PYTHON_LIB_DIR" "$CAPABILITIES_PATH" "$SOURCE_DIR" "${STATE_DIR}/reboot-required.json" \
+		"$KERNEL_HOOK_HELPER_PATH" \
 		"/var/lib/dkms/${PACKAGE_NAME}" /usr/lib/systemd/system/monitorize-vkms-kernel-build.service /usr/lib/systemd/system/monitorize-vkms-kernel-build.timer; do
 		backup_one_target "$target"
 	done
+	case "$DISTRO_FAMILY" in
+		fedora|suse)
+			backup_one_target "$FEDORA_KERNEL_HOOK_PATH"
+			;;
+		debian)
+			backup_one_target "$DEBIAN_POSTINST_HOOK_PATH"
+			backup_one_target "$DEBIAN_HEADER_POSTINST_HOOK_PATH"
+			backup_one_target "$DEBIAN_POSTRM_HOOK_PATH"
+			;;
+		arch)
+			backup_one_target "$ARCH_ALPM_HOOK_PATH"
+			;;
+	esac
 	# Preserve the previously installed module artifacts and legacy DKMS records
 	# until the new installation has passed verification.
 	for module_directory in /lib/modules/*; do
@@ -598,6 +642,7 @@ main() {
 	write_modprobe_configuration
 	install_bootstrap_service
 	install_cli_and_tools
+	install_kernel_hooks
 	if ((MODULE_REPLACED)); then
 		/usr/bin/python3 -I -B "${REPOSITORY_DIR}/monitorize_vkms/verification.py" --record-reboot
 	fi

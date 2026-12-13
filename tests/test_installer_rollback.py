@@ -158,8 +158,56 @@ if source_matches_installed; then exit 1; fi
         main = SOURCE.split("main() {", 1)[1].split("\n}\n\nmain", 1)[0]
         self.assertLess(main.index("backup_install_targets"), main.index("remove_legacy_versions"))
         for path in ("$MODPROBE_CONFIG", "$HELPER_PATH", "$CLI_PATH", "$PYTHON_LIB_DIR",
-                     "$BOOTSTRAP_UNIT_PATH", "$BOOTSTRAP_PATH"):
+                     "$BOOTSTRAP_UNIT_PATH", "$BOOTSTRAP_PATH", "$KERNEL_HOOK_HELPER_PATH"):
             self.assertIn(path, SOURCE)
+
+    def test_kernel_hooks_install_and_rollback_across_distros(self):
+        for family, expected_rel in (
+            ("fedora", "etc/kernel/install.d/45-monitorize-vkms.install"),
+            ("suse", "etc/kernel/install.d/45-monitorize-vkms.install"),
+            ("debian", "etc/kernel/postinst.d/zz-monitorize-vkms"),
+            ("arch", "etc/pacman.d/hooks/75-monitorize-vkms.hook"),
+        ):
+            with self.subTest(family=family):
+                self.run_shell(["install_kernel_hooks", "backup_one_target", "restore_install_targets"], f'''
+WORK_DIR="$1/backup"
+mkdir -p "$WORK_DIR"
+BACKUP_TARGETS=(); BACKUP_EXISTS=(); BOOTSTRAP_WAS_ENABLED=0
+DISTRO_FAMILY="{family}"
+KERNEL_HOOK_HELPER_SOURCE="{ROOT}/hooks/monitorize-vkms-kernel-hook"
+KERNEL_HOOK_HELPER_PATH="$1/usr/libexec/monitorize-vkms/monitorize-vkms-kernel-hook"
+FEDORA_KERNEL_HOOK_SOURCE="{ROOT}/hooks/45-monitorize-vkms.install"
+FEDORA_KERNEL_HOOK_PATH="$1/etc/kernel/install.d/45-monitorize-vkms.install"
+DEBIAN_KERNEL_HOOK_SOURCE="{ROOT}/hooks/zz-monitorize-vkms-kernel"
+DEBIAN_POSTINST_HOOK_PATH="$1/etc/kernel/postinst.d/zz-monitorize-vkms"
+DEBIAN_HEADER_POSTINST_HOOK_PATH="$1/etc/kernel/header_postinst.d/zz-monitorize-vkms"
+DEBIAN_POSTRM_HOOK_PATH="$1/etc/kernel/postrm.d/zz-monitorize-vkms"
+ARCH_ALPM_HOOK_SOURCE="{ROOT}/packaging/arch/75-monitorize-vkms.hook"
+ARCH_ALPM_HOOK_PATH="$1/etc/pacman.d/hooks/75-monitorize-vkms.hook"
+install() {{
+  local mode="" src="" dst=""
+  while (( $# )); do
+    case "$1" in
+      -D) shift ;;
+      -o|-g) shift 2 ;;
+      -m) mode="$2"; shift 2 ;;
+      *) if [[ -z "$src" ]]; then src="$1"; else dst="$1"; fi; shift ;;
+    esac
+  done
+  mkdir -p "$(dirname -- "$dst")"
+  cp "$src" "$dst"
+  chmod "$mode" "$dst"
+}}
+systemctl() {{ return 0; }}
+log() {{ :; }}
+warn() {{ echo "$*" >&2; }}
+backup_one_target "$KERNEL_HOOK_HELPER_PATH"
+backup_one_target "$1/{expected_rel}"
+install_kernel_hooks
+[[ -x "$KERNEL_HOOK_HELPER_PATH" && -f "$1/{expected_rel}" ]]
+restore_install_targets
+[[ ! -e "$KERNEL_HOOK_HELPER_PATH" && ! -e "$1/{expected_rel}" ]]
+''')
 
     def test_failed_upgrade_restores_snapshots_before_discarding_backup_directory(self):
         rollback = SOURCE.split("rollback_failed_install() {", 1)[1].split("\n}\n\nmain", 1)[0]

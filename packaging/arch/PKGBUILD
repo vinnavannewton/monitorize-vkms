@@ -18,4 +18,5 @@ package() {
     repository="$(cd "$startdir/../.." && pwd)"
     python "$repository/scripts/stage-host-assets.py" --destdir "$pkgdir" --dkms
     install -Dm644 "$startdir/monitorize-vkms-guard.hook" "$pkgdir/usr/share/libalpm/hooks/monitorize-vkms-guard.hook"
+    install -Dm644 "$startdir/75-monitorize-vkms.hook" "$pkgdir/usr/share/libalpm/hooks/75-monitorize-vkms.hook"
 }

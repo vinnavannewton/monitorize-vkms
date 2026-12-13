@@ -280,13 +280,39 @@ Hyprland VKMS needs **Aquamarine 0.15.1 or newer** for the shared-EGL teardown f
 
 ## Automatic kernel preparation
 
-Version 1.0.1 installs `monitorize-vkms-kernel-build.timer`. It scans installed
-kernels every 15 minutes and prepares missing modules through DKMS without
-blocking OS package transactions. Matching development files must be installed.
-DKMS AUTOINSTALL stays disabled because this timer owns automatic preparation.
-The worker never activates or unloads a display driver. Reboot normally after
-preparation, then run `monitorize-vkms verify`. Per-kernel results appear in
-`verify --json` and Monitorize Settings diagnostics.
+Monitorize VKMS keeps DKMS `AUTOINSTALL="no"` and `NO_WEAK_MODULES="yes"` so
+unchecked DKMS builds never fail OS upgrades. Instead, it combines two layers
+that both invoke the same `kernel_build.py` worker:
+
+1. **Fail-open synchronous kernel hooks:**
+   - **Fedora / RHEL / openSUSE (`kernel-install`):** `45-monitorize-vkms.install`
+     prepares `monitorize_vkms` for the newly installed kernel inside the kernel
+     post-install phase (before `dracut` and before the package manager exits)
+     and prunes stale build records on kernel removal. This works for both
+     terminal upgrades (`dnf upgrade && reboot`) and offline GUI updates
+     (KDE Discover / GNOME Software `system-update.target`).
+   - **Debian / Ubuntu (`dpkg` / `apt`):** `zz-monitorize-vkms` in
+     `/etc/kernel/{postinst.d,header_postinst.d,postrm.d}` builds as soon as
+     both kernel and matching headers are unpacked and prunes stale records on
+     kernel removal.
+   - **Arch Linux (`libalpm`):** `75-monitorize-vkms.hook` triggers once per
+     `pacman` transaction on kernel or header changes across all Arch kernel
+     flavors (`linux`, `linux-lts`, `linux-zen`, `linux-hardened`, custom AUR
+     kernels).
+   - Every hook runs with a bounded timeout (`120s`), suppresses redundant
+     `modprobe_on_install` and `post_transaction` initramfs rebuilds per DKMS
+     invocation, and always exits `0` so missing headers or a compile error can
+     never abort an OS update.
+2. **Self-healing fallback timer (`monitorize-vkms-kernel-build.timer`):**
+   - Runs 2 minutes after boot (`OnBootSec=2min`) and hourly
+     (`OnCalendar=hourly`, `Persistent=true`) to recover custom/manual kernels,
+     headers installed later, or MOK keys enrolled after a reboot. Unchanged
+     per-kernel status records are not rewritten on idle ticks.
+
+Matching kernel development files must be installed. The worker never activates
+or unloads a display driver. Reboot normally after preparation, then run
+`monitorize-vkms verify`. Per-kernel results appear in `verify --json` and
+Monitorize Settings diagnostics.
 
 With Secure Boot disabled, no MOK enrollment is requested. With Secure Boot
 enabled, enroll the certificate matching the DKMS signing key (recommended), or

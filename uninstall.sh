@@ -24,6 +24,12 @@ readonly DBUS_INTERFACE_PATH="/usr/share/dbus-1/interfaces/io.github.vinnavannew
 readonly POLKIT_POLICY_PATH="/usr/share/polkit-1/actions/io.github.vinnavannewton.monitorize-vkms.policy"
 readonly CLI_PATH="/usr/bin/monitorize-vkms"
 readonly PYTHON_LIB_DIR="/usr/lib/monitorize-vkms"
+readonly KERNEL_HOOK_HELPER_PATH="/usr/libexec/monitorize-vkms/monitorize-vkms-kernel-hook"
+readonly FEDORA_KERNEL_HOOK_PATH="/etc/kernel/install.d/45-monitorize-vkms.install"
+readonly DEBIAN_POSTINST_HOOK_PATH="/etc/kernel/postinst.d/zz-monitorize-vkms"
+readonly DEBIAN_HEADER_POSTINST_HOOK_PATH="/etc/kernel/header_postinst.d/zz-monitorize-vkms"
+readonly DEBIAN_POSTRM_HOOK_PATH="/etc/kernel/postrm.d/zz-monitorize-vkms"
+readonly ARCH_ALPM_HOOK_PATH="/etc/pacman.d/hooks/75-monitorize-vkms.hook"
 
 log() { printf '[Monitorize VKMS] %s\n' "$*"; }
 warn() { printf '[Monitorize VKMS] Warning: %s\n' "$*" >&2; }
@@ -144,6 +150,7 @@ restore_modprobe_configuration() {
 		fi
 	fi
 	rm -f -- "${STATE_DIR}/reboot-required.json"
+	rm -rf -- "${STATE_DIR}/kernel-builds"
 	rmdir "$STATE_DIR" 2>/dev/null || true
 }
 
@@ -166,8 +173,9 @@ remove_cli_and_tools() {
 	if command -v systemctl >/dev/null; then
 		systemctl stop monitorize-vkms.service >/dev/null 2>&1 || true
 	fi
-	rm -f -- "/usr/libexec/monitorize-vkms/monitorize-vkms-recovery" "$CLI_PATH" "$POLKIT_POLICY_PATH" "$HELPER_PATH" "$AUTHORIZATION_PATH" "$DBUS_PATH" \
-		"$DBUS_UNIT_PATH" "$DBUS_ACTIVATION_PATH" "$DBUS_POLICY_PATH" "$DBUS_INTERFACE_PATH"
+	rm -f -- "/usr/libexec/monitorize-vkms/monitorize-vkms-recovery" "$KERNEL_HOOK_HELPER_PATH" "$CLI_PATH" "$POLKIT_POLICY_PATH" "$HELPER_PATH" "$AUTHORIZATION_PATH" "$DBUS_PATH" \
+		"$DBUS_UNIT_PATH" "$DBUS_ACTIVATION_PATH" "$DBUS_POLICY_PATH" "$DBUS_INTERFACE_PATH" \
+		"$FEDORA_KERNEL_HOOK_PATH" "$DEBIAN_POSTINST_HOOK_PATH" "$DEBIAN_HEADER_POSTINST_HOOK_PATH" "$DEBIAN_POSTRM_HOOK_PATH" "$ARCH_ALPM_HOOK_PATH"
 	if command -v systemctl >/dev/null; then
 		systemctl daemon-reload || warn 'systemd daemon-reload failed'
 	fi

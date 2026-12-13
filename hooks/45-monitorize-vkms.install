@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+COMMAND="${1:-}"
+KERNEL_VERSION="${2:-}"
+WORKER="/usr/lib/monitorize-vkms/monitorize_vkms/kernel_build.py"
+[[ -f "$WORKER" && -n "$KERNEL_VERSION" ]] || exit 0
+case "$COMMAND" in
+    add)
+        /usr/bin/python3 -I "$WORKER" --kernel "$KERNEL_VERSION" --timeout 120 || true
+        ;;
+    remove)
+        /usr/bin/python3 -I "$WORKER" --prune-kernel "$KERNEL_VERSION" || true
+        ;;
+esac
+exit 0

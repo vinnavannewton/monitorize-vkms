@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+WORKER="/usr/lib/monitorize-vkms/monitorize_vkms/kernel_build.py"
+[[ -f "$WORKER" ]] || exit 0
+/usr/bin/python3 -I "$WORKER" --timeout 120 || true
+exit 0

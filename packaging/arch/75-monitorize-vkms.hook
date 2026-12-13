@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/modules/*/build/Makefile
+
+[Action]
+Description = Preparing Monitorize VKMS for installed kernels...
+When = PostTransaction
+Depends = python
+Exec = /usr/libexec/monitorize-vkms/monitorize-vkms-kernel-hook

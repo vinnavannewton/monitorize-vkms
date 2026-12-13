@@ -21,6 +21,7 @@ DKMS sources and userspace services for ordinary and protected boot displays.
 
 %install
 python3 scripts/stage-host-assets.py --destdir %{buildroot} --dkms
+install -Dm755 hooks/45-monitorize-vkms.install %{buildroot}%{_prefix}/lib/kernel/install.d/45-monitorize-vkms.install
 
 %check
 python3 -m unittest discover -s tests
@@ -50,6 +51,7 @@ systemctl daemon-reload
 %{_prefix}/libexec/monitorize-vkms/
 %{_prefix}/lib/systemd/system/monitorize-vkms*.service
 %{_prefix}/lib/systemd/system/monitorize-vkms*.timer
+%{_prefix}/lib/kernel/install.d/45-monitorize-vkms.install
 %{_prefix}/lib/modprobe.d/monitorize-vkms.conf
 %{_datadir}/monitorize-vkms/
 %{_datadir}/dbus-1/system-services/io.github.vinnavannewton.MonitorizeVkms1.service
