@@ -81,16 +81,20 @@ def local_sessions() -> list[dict]:
     if not ids:
         return []
 
-    raw = loginctl('show-session', '--no-pager', '--all', '-p', 'Id', '-p', 'User',
-                   '-p', 'Seat', '-p', 'Class', '--', *ids)
+    properties = ('Id', 'User', 'Seat', 'Class', 'Active', 'Remote', 'Type')
+    raw = loginctl('show-session', '--no-pager', '--all',
+                   *(f'--property={name}' for name in properties), '--', *ids)
     sessions = []
     for record in raw.strip().split('\n\n'):
         fields = dict(line.split('=', 1) for line in record.splitlines() if '=' in line)
-        if (set(fields) != {'Id', 'User', 'Seat', 'Class'} or not fields['Class']
+        if (set(fields) != set(properties) or not fields['Class']
+                or fields['Active'] not in ('yes', 'no') or fields['Remote'] not in ('yes', 'no')
                 or not re.fullmatch(r'[0-9]+', fields['User'])):
             raise ValueError('Incomplete login session properties.')
         sessions.append(dict(session=fields['Id'], uid=int(fields['User']),
-                             seat=fields['Seat'], **{'class': fields['Class']}))
+                             seat=fields['Seat'], active=fields['Active'] == 'yes',
+                             remote=fields['Remote'] == 'yes', type=fields['Type'],
+                             **{'class': fields['Class']}))
     if sorted(row['session'] for row in sessions) != sorted(ids) or sorted(listed_ids()) != sorted(ids):
         raise ValueError('Login session inventory changed during verification.')
     return sessions
@@ -483,19 +487,23 @@ def verify_quiescent(uid: int) -> None:
 
 
 def greeter_context(*, x11_account=None) -> tuple[int, str]:
+    """Verify the logind seat owner; the capture adapter verifies its compositor."""
     sessions = local_sessions()
     no_seat_owner(sessions, allow_greeter=True)
     candidates = [row for row in sessions if row.get('seat') == 'seat0' and row.get('class') == 'greeter']
-    if len(candidates) != 1 or type(candidates[0].get('uid')) is not int:
+    if len(candidates) != 1:
         raise PermissionError('A unique active local greeter is required.')
     row = candidates[0]
-    from . import helper
-    session, environment = helper._active_session(row['uid'])
-    session_type = environment.get('XDG_SESSION_TYPE')
-    allowed = session_type == 'wayland' or (
-        session_type == 'x11' and x11_account is not None and row['uid'] > 0
-        and pwd.getpwuid(row['uid']).pw_name == x11_account
+    uid = row['uid']
+    active = [entry for entry in sessions if entry['uid'] == uid
+              and entry['active'] and not entry['remote']
+              and entry['type'] in ('wayland', 'x11', 'tty')]
+    if active != [row] or uid <= 0:
+        raise PermissionError('A unique active local greeter is required.')
+    allowed = row['type'] == 'wayland' or (
+        row['type'] == 'x11' and x11_account is not None
+        and pwd.getpwuid(uid).pw_name == x11_account
     )
-    if session != row.get('session') or not allowed:
+    if not allowed:
         raise PermissionError('The graphical greeter changed or is unsupported.')
-    return row['uid'], session
+    return uid, row['session']

@@ -70,7 +70,10 @@ class HostFacadeTests(GreeterTests):
                         boot_id=adopted['boot_id'],sessions=[],engines_stopped=True,connector=self.connector)
 
     def test_greeter_prepare_and_idle_use_verified_context(self):
-        with self.context(), patch.object(runtime,'greeter_context',return_value=(42,'g1')):
+        row = {'seat': 'seat0', 'class': 'greeter', 'uid': 42, 'session': 'g1',
+               'active': True, 'remote': False, 'type': 'wayland'}
+        with self.context(), patch.object(runtime, 'local_sessions', return_value=[row]), \
+             patch.object(helper, '_active_session', side_effect=AssertionError('greeter socket discovery')):
             result=facade.greeter_operation_installed('prepare',context_check=lambda:None,
                 activate=lambda *args:dict(success=True,details=dict(width=1920,height=1080,refresh_rate=60)))
             self.assertEqual(result['state'],'active')

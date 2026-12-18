@@ -120,9 +120,9 @@ class LiveReservationTests(unittest.TestCase):
 
     def test_lightdm_reserves_with_an_x11_greeter_without_connecting_vkms(self):
         stack = self.installed()
-        rows = [dict(seat='seat0', uid=113, session='g1', **{'class': 'greeter'})]
+        rows = [{'seat': 'seat0', 'uid': 113, 'session': 'g1', 'class': 'greeter',
+                 'active': True, 'remote': False, 'type': 'x11'}]
         with stack, patch.object(runtime, 'local_sessions', return_value=rows), \
-             patch.object(helper, '_active_session', return_value=('g1', {'XDG_SESSION_TYPE': 'x11'})), \
              patch.object(runtime.pwd, 'getpwuid', return_value=Mock(pw_name='lightdm')), \
              patch.object(facade, '_installed_context', return_value=(
                  helper, runtime, dict(uid=1000, enabled=True, manager='lightdm.service'))):
@@ -196,19 +196,40 @@ class LiveReservationTests(unittest.TestCase):
 
     def test_local_sessions_works_without_loginctl_json(self):
         listing = 'c2 1000 vinnavan seat0 tty7 active no -\n8 1000 vinnavan - - active no -\n'
-        properties = 'Id=c2\nUser=1000\nSeat=seat0\nClass=user\n\nId=8\nUser=1000\nSeat=\nClass=user\n'
+        properties = (
+            'Id=c2\nUser=1000\nSeat=seat0\nClass=user\nActive=yes\nRemote=no\nType=wayland\n\n'
+            'Id=8\nUser=1000\nSeat=\nClass=manager-early\nActive=yes\nRemote=no\nType=unspecified\n'
+        )
         replies = [Mock(stdout=text) for text in (listing, properties, listing)]
         with patch.object(runtime.subprocess, 'run', side_effect=replies) as run:
             rows = runtime.local_sessions()
         self.assertEqual(rows, [
-            {'session': 'c2', 'uid': 1000, 'seat': 'seat0', 'class': 'user'},
-            {'session': '8', 'uid': 1000, 'seat': '', 'class': 'user'},
+            {'session': 'c2', 'uid': 1000, 'seat': 'seat0', 'class': 'user',
+             'active': True, 'remote': False, 'type': 'wayland'},
+            {'session': '8', 'uid': 1000, 'seat': '', 'class': 'manager-early',
+             'active': True, 'remote': False, 'type': 'unspecified'},
         ])
         self.assertEqual(run.call_args_list[1].args[0][-3:], ['--', 'c2', '8'])
         replies[-1] = Mock(stdout='c3 1001 other seat0 tty7 active no -\n')
         with patch.object(runtime.subprocess, 'run', side_effect=replies):
             with self.assertRaisesRegex(ValueError, 'inventory changed'):
                 runtime.local_sessions()
+
+    def test_greeter_context_requires_one_active_local_graphical_session(self):
+        row = {'seat': 'seat0', 'uid': 957, 'session': 'c3', 'class': 'greeter',
+               'active': True, 'remote': False, 'type': 'wayland'}
+        manager = dict(row, seat='', session='7', type='unspecified', **{'class': 'manager-early'})
+        with patch.object(runtime, 'local_sessions', return_value=[row, manager]):
+            self.assertEqual(runtime.greeter_context(), (957, 'c3'))
+        for rows in (
+            [dict(row, remote=True)],
+            [dict(row, active=False)],
+            [dict(row, type='tty')],
+            [row, dict(row, session='c4', seat='seat1')],
+        ):
+            with self.subTest(rows=rows), patch.object(runtime, 'local_sessions', return_value=rows):
+                with self.assertRaises(PermissionError):
+                    runtime.greeter_context()
 
     def test_desktop_context_accepts_cinnamon_x11_on_the_enrolled_seat(self):
         rows = [dict(seat='seat0', session='3', uid=1000, **{'class': 'user'})]
