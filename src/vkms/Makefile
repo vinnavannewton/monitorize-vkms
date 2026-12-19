@@ -2,6 +2,12 @@
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
 
+# External-module builds do not inherit the toolchain used to build the
+# kernel. Select Kbuild's LLVM toolchain when the target kernel was built by
+# Clang (otherwise Kbuild may combine Clang's `-mlinker` setting with GNU ld).
+KBUILD_LLVM := $(shell if grep -h -q '^CONFIG_CC_IS_CLANG=y' \
+	'$(KDIR)/.config' '$(KDIR)/include/config/auto.conf' 2>/dev/null; then printf 'LLVM=1'; fi)
+
 FEATURE_HEADER := $(CURDIR)/vkms_oot_features.h
 ATOMIC_API_PROBE := $(CURDIR)/../../scripts/probe-drm-atomic-api.sh
 
@@ -31,7 +37,7 @@ monitorize_vkms-y := \
 	vkms_luts.o
 
 all: $(FEATURE_HEADER)
-	$(MAKE) -C $(KDIR) M=$(CURDIR) modules
+	$(MAKE) -C $(KDIR) M=$(CURDIR) $(KBUILD_LLVM) modules
 	@symbols="$$(nm -a monitorize_vkms.ko)" || { \
 		echo "could not inspect monitorize_vkms.ko exports" >&2; \
 		exit 1; \
@@ -42,10 +48,10 @@ all: $(FEATURE_HEADER)
 	fi
 
 $(FEATURE_HEADER): FORCE $(ATOMIC_API_PROBE)
-	$(SHELL) $(ATOMIC_API_PROBE) --kdir "$(KDIR)" --output "$@"
+	$(SHELL) $(ATOMIC_API_PROBE) --kdir "$(KDIR)" --output "$@" $(if $(KBUILD_LLVM),--llvm,)
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) clean
+	$(MAKE) -C $(KDIR) M=$(CURDIR) $(KBUILD_LLVM) clean
 	$(RM) $(FEATURE_HEADER)
 
 FORCE:

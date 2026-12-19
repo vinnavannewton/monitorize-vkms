@@ -10,6 +10,7 @@ set -eu
 
 kdir=
 output=
+llvm=
 
 while test "$#" -gt 0; do
 	case "$1" in
@@ -22,6 +23,10 @@ while test "$#" -gt 0; do
 		test "$#" -ge 2 || { echo "missing value for --output" >&2; exit 2; }
 		output=$2
 		shift 2
+		;;
+	--llvm)
+		llvm=1
+		shift
 		;;
 	*)
 		echo "unknown argument: $1" >&2
@@ -53,7 +58,7 @@ printf '%s\n' \
 	'' \
 	'MODULE_LICENSE("GPL");' > "$probe_dir/probe.c"
 
-if make -C "$kdir" M="$probe_dir" modules > "$probe_log" 2>&1; then
+if make -C "$kdir" M="$probe_dir" ${llvm:+LLVM=1} modules > "$probe_log" 2>&1; then
 	has_drm_atomic_commit=1
 elif grep -Eq 'probe\.c:.*(invalid use of undefined type|undefined type).*drm_atomic_commit' "$probe_log"; then
 	has_drm_atomic_commit=0
@@ -86,7 +91,7 @@ module_init(probe_init);
 MODULE_LICENSE("GPL");
 EOF
 
-if make -C "$kdir" M="$background_dir" modules > "$probe_log" 2>&1; then
+if make -C "$kdir" M="$background_dir" ${llvm:+LLVM=1} modules > "$probe_log" 2>&1; then
 	has_drm_background_color=1
 elif grep -Eq '(implicit declaration|no member named|undeclared).*(drm_crtc_attach_background_color_property|background_color|DRM_ARGB64_GET[RGB])|drm_crtc_attach_background_color_property.*undefined!' "$probe_log"; then
 	has_drm_background_color=0
@@ -121,7 +126,7 @@ module_init(probe_init);
 MODULE_LICENSE("GPL");
 EOF
 
-if make -C "$kdir" M="$colorop_funcs_dir" modules > "$colorop_funcs_log" 2>&1; then
+if make -C "$kdir" M="$colorop_funcs_dir" ${llvm:+LLVM=1} modules > "$colorop_funcs_log" 2>&1; then
 	has_drm_colorop_funcs=1
 else
 	colorop_legacy_dir="$probe_dir/colorop-legacy"
@@ -142,7 +147,7 @@ module_init(probe_init);
 MODULE_LICENSE("GPL");
 EOF
 
-	if make -C "$kdir" M="$colorop_legacy_dir" modules > "$colorop_legacy_log" 2>&1; then
+	if make -C "$kdir" M="$colorop_legacy_dir" ${llvm:+LLVM=1} modules > "$colorop_legacy_log" 2>&1; then
 		has_drm_colorop_funcs=0
 	else
 		echo "DRM colorop API probe failed for both supported signatures:" >&2
