@@ -8,7 +8,7 @@ import sys
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from monitorize_vkms.boot_runtime import read_enrollment
+from monitorize_vkms.boot_runtime import enrollment_uses_vkms, read_enrollment
 from monitorize_vkms.lease import read_lease, named_slots
 
 
@@ -17,7 +17,7 @@ def assert_removal_safe() -> None:
     check_admission()
     settings = read_enrollment()
     value = read_lease(Path('/run/monitorize-vkms'), 'mon1')
-    if (settings and settings['enabled']) or (value and value.get('protected') is True):
+    if (settings and settings['enabled'] and enrollment_uses_vkms(settings)) or (value and value.get('protected') is True):
         raise RuntimeError('Disable remote login and release its reserved display in Monitorize Settings before removing or downgrading the host package.')
 
     for slot in named_slots(Path('/run/monitorize-vkms')):

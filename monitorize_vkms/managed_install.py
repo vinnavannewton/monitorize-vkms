@@ -45,6 +45,11 @@ def check_idle():
         if '/faux/monitorize' in str((connector / 'device').resolve()):
             if (connector / 'status').read_text().strip() == 'connected':
                 raise RuntimeError('A VKMS display is connected. Stop it before updating.')
+    from monitorize_vkms.boot_runtime import enrollment_uses_vkms, read_enrollment
+
+    settings = read_enrollment()
+    if settings and not enrollment_uses_vkms(settings):
+        return
     active = subprocess.run(['/usr/bin/systemctl', 'list-units', '--all', '--no-legend',
         '--plain', '--no-pager', '--state=active,activating,deactivating',
         'monitorize-remote-login*.service'], capture_output=True, text=True, check=True, timeout=10)
@@ -110,6 +115,14 @@ def installed_lifecycle(uid):
     """Use the existing root-installed pause/release/resume implementation."""
     settings = Path('/etc/monitorize/remote-login.json')
     if not settings.exists():
+        return None
+    from monitorize_vkms.boot_runtime import enrollment_uses_vkms, read_enrollment
+    from monitorize_vkms.lease import read_lease
+
+    enrollment = read_enrollment()
+    receipt = Path('/var/lib/monitorize/remote-login-package.json')
+    if (enrollment and not enrollment_uses_vkms(enrollment) and not receipt.exists()
+            and read_lease(Path('/run/monitorize-vkms'), 'mon1') is None):
         return None
     library = Path('/usr/lib/monitorize-remote-login')
     for target in (library, library / 'monitorize/remote_login/package_lifecycle.py'):
