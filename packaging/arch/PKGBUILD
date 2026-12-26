@@ -1,22 +1,43 @@
-# Build from a release source tree: makepkg --nodeps (dependencies must be installed).
+# Build from a release tarball (OBS / makepkg) or local source checkout.
 pkgname=monitorize-vkms
 pkgver=1.6
 pkgrel=1
-pkgdesc='Monitorize virtual displays with protected remote-login host support'
-arch=('x86_64' 'aarch64')
+pkgdesc='Monitorize virtual displays with protected remote-login host support (DKMS)'
+arch=('any')
 url='https://github.com/vinnavannewton/monitorize-vkms'
 license=('GPL-2.0-only')
 depends=('python' 'python-dbus' 'python-gobject' 'polkit' 'systemd' 'util-linux' 'dkms' 'wlr-randr')
 makedepends=('python')
-optdepends=('linux-headers: build for the Arch linux kernel; install headers matching your kernel')
+checkdepends=('git')
+optdepends=(
+    'linux-headers: kernel headers for the standard Arch linux kernel'
+    'linux-cachyos-headers: kernel headers for the CachyOS kernel'
+    'linux-zen-headers: kernel headers for the linux-zen kernel'
+    'linux-lts-headers: kernel headers for the linux-lts kernel'
+    'linux-hardened-headers: kernel headers for the linux-hardened kernel'
+)
 install=monitorize-vkms.install
 source=()
 sha256sums=()
 
+_repo_root() {
+    if [[ -d "${srcdir}/${pkgname}-${pkgver}" ]]; then
+        printf '%s\n' "${srcdir}/${pkgname}-${pkgver}"
+    else
+        (cd "$startdir/../.." && pwd)
+    fi
+}
+
+check() {
+    local repository
+    repository="$(_repo_root)"
+    (cd "$repository" && PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests)
+}
+
 package() {
     local repository
-    repository="$(cd "$startdir/../.." && pwd)"
+    repository="$(_repo_root)"
     python "$repository/scripts/stage-host-assets.py" --destdir "$pkgdir" --dkms
-    install -Dm644 "$startdir/monitorize-vkms-guard.hook" "$pkgdir/usr/share/libalpm/hooks/monitorize-vkms-guard.hook"
-    install -Dm644 "$startdir/75-monitorize-vkms.hook" "$pkgdir/usr/share/libalpm/hooks/75-monitorize-vkms.hook"
+    install -Dm644 "$repository/packaging/arch/monitorize-vkms-guard.hook" "$pkgdir/usr/share/libalpm/hooks/monitorize-vkms-guard.hook"
+    install -Dm644 "$repository/packaging/arch/75-monitorize-vkms.hook" "$pkgdir/usr/share/libalpm/hooks/75-monitorize-vkms.hook"
 }

@@ -2,13 +2,14 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from monitorize_vkms.boot_runtime import read_enrollment
+from monitorize_vkms.boot_runtime import enrollment_uses_vkms, read_enrollment
 from monitorize_vkms.lease import read_lease, named_slots
 
 
@@ -17,7 +18,7 @@ def assert_removal_safe() -> None:
     check_admission()
     settings = read_enrollment()
     value = read_lease(Path('/run/monitorize-vkms'), 'mon1')
-    if (settings and settings['enabled']) or (value and value.get('protected') is True):
+    if (settings and settings['enabled'] and enrollment_uses_vkms(settings)) or (value and value.get('protected') is True):
         raise RuntimeError('Disable remote login and release its reserved display in Monitorize Settings before removing or downgrading the host package.')
 
     for slot in named_slots(Path('/run/monitorize-vkms')):
@@ -78,23 +79,118 @@ def main() -> int:
         assert_upgrade_safe(args.target_version)
     if args.action in ('pre-upgrade', 'pre-remove'):
         # Older installations have no worker units. Do not reject their upgrade.
-        for unit in ('monitorize-vkms-kernel-build.timer', 'monitorize-vkms-kernel-build.service'):
-            loaded = subprocess.run(['systemctl', 'show', unit, '--property=LoadState', '--value'],
-                                    capture_output=True, text=True, check=False)
-            if loaded.stdout.strip() == 'loaded':
-                subprocess.run(['systemctl', 'stop', unit], check=True)
+        if Path('/run/systemd/system').is_dir() and shutil.which('systemctl') is not None:
+            for unit in ('monitorize-vkms-kernel-build.timer', 'monitorize-vkms-kernel-build.service'):
+                loaded = subprocess.run(['systemctl', 'show', unit, '--property=LoadState', '--value'],
+                                        capture_output=True, text=True, check=False)
+                if loaded.stdout.strip() == 'loaded':
+                    subprocess.run(['systemctl', 'stop', unit], check=True)
     elif args.action == 'post-install':
-        status = subprocess.run(['dkms', 'status', '-m', 'monitorize-vkms', '-v', __version__],
-                                capture_output=True, text=True, check=True)
-        if not status.stdout.strip():
-            subprocess.run(['dkms', 'add', '-m', 'monitorize-vkms', '-v', __version__], check=True)
-        subprocess.run(['systemctl', 'daemon-reload'], check=True)
-        subprocess.run(['systemctl', 'enable', '--now', 'monitorize-vkms-kernel-build.timer'], check=True)
-        # Bootstrap only affects the next boot. Do not start it against a live GPU.
-        subprocess.run(['systemctl', 'enable', 'monitorize-vkms-bootstrap.service'], check=True)
+        has_dkms = shutil.which('dkms') is not None
+        if has_dkms:
+            Path('/var/lib/dkms').mkdir(parents=True, exist_ok=True)
+            status = subprocess.run(['dkms', 'status', '-m', 'monitorize-vkms', '-v', __version__],
+                                    capture_output=True, text=True, check=False)
+            if status.returncode != 0 or not status.stdout.strip():
+                add = subprocess.run(['dkms', 'add', '-m', 'monitorize-vkms', '-v', __version__],
+                                     capture_output=True, text=True, check=False)
+                # DKMS exit code 3 means the module/version is already added.
+                if add.returncode not in (0, 3):
+                    detail = (add.stderr or add.stdout or f'exit {add.returncode}').strip()
+                    print(f'[Monitorize VKMS] Warning: dkms add returned {add.returncode}: {detail}',
+                          file=sys.stderr)
+        else:
+            print('[Monitorize VKMS] dkms command not found during post-install; skipping DKMS registration.',
+                  file=sys.stderr)
+        systemd_running = Path('/run/systemd/system').is_dir()
+        if shutil.which('systemctl') is not None:
+            if systemd_running:
+                subprocess.run(['systemctl', 'daemon-reload'], check=True)
+                subprocess.run(['systemctl', 'enable', '--now', 'monitorize-vkms-kernel-build.timer'], check=True)
+            else:
+                subprocess.run(['systemctl', 'enable', 'monitorize-vkms-kernel-build.timer'], check=False)
+            # Bootstrap only affects the next boot. Do not start it against a live GPU.
+            subprocess.run(['systemctl', 'enable', 'monitorize-vkms-bootstrap.service'],
+                           check=systemd_running)
+        if has_dkms:
+            _post_install_running_kernel(__version__)
     elif args.action == 'post-remove':
-        subprocess.run(['systemctl', 'daemon-reload'], check=True)
+        if Path('/run/systemd/system').is_dir() and shutil.which('systemctl') is not None:
+            subprocess.run(['systemctl', 'daemon-reload'], check=True)
     return 0
+
+
+def _post_install_running_kernel(version: str) -> None:
+    """Detect running-kernel headers and build via DKMS without ever crashing the package manager."""
+    from monitorize_vkms import kernel_build
+    from monitorize_vkms.kernel_headers import format_missing_headers_notice, inspect_kernel_headers
+
+    kernel = os.uname().release
+    header_info = inspect_kernel_headers(kernel, version=version)
+
+    if not header_info['headers_present']:
+        # Record waiting_headers state without invoking DKMS, then print actionable guidance.
+        try:
+            fd = kernel_build.maintenance_lock(wait_seconds=1.0)
+        except (BlockingIOError, OSError, ValueError):
+            fd = None
+        try:
+            if fd is not None:
+                kernel_build.prepare(kernel, timeout=180)
+        except Exception:
+            pass
+        finally:
+            if fd is not None:
+                os.close(fd)
+        print(format_missing_headers_notice(header_info), file=sys.stderr)
+        return
+
+    print(f'[Monitorize VKMS] Found kernel headers for {kernel} ({header_info["headers_path"]}). '
+          'Building DKMS module...', file=sys.stderr)
+    try:
+        fd = kernel_build.maintenance_lock(wait_seconds=5.0)
+    except BlockingIOError:
+        print('[Monitorize VKMS] Another kernel build is already running; the background timer '
+              'will finish preparing this kernel automatically.', file=sys.stderr)
+        return
+    except (OSError, ValueError) as error:
+        print(f'[Monitorize VKMS] Skipping immediate DKMS build ({error}); '
+              f'run "{header_info["rebuild_command"]}" to build manually.', file=sys.stderr)
+        return
+
+    try:
+        result = kernel_build.prepare(kernel, timeout=180, replace_older=True, retry_failed=True) or {}
+    except Exception as error:
+        print(f'[Monitorize VKMS] DKMS build for {kernel} did not complete ({error}). '
+              f'Package installation succeeded; retry with: {header_info["rebuild_command"]}',
+              file=sys.stderr)
+        return
+    finally:
+        os.close(fd)
+
+    state = result.get('state', '')
+    detail = str(result.get('detail') or '')
+    built_now = bool(result.get('built_now'))
+    if state == 'prepared':
+        if built_now:
+            print(f'[Monitorize VKMS] Built and installed monitorize_vkms DKMS module for kernel {kernel}.',
+                  file=sys.stderr)
+            print('[Monitorize VKMS] Reboot your system to load the module and activate virtual displays.',
+                  file=sys.stderr)
+        else:
+            print(f'[Monitorize VKMS] monitorize_vkms DKMS module is already installed for kernel {kernel}.',
+                  file=sys.stderr)
+    elif 'Secure Boot' in detail or 'enroll' in detail.lower():
+        print(f'[Monitorize VKMS] Built DKMS module for {kernel}, but Secure Boot requires MOK enrollment:',
+              file=sys.stderr)
+        print(f'[Monitorize VKMS]   {detail}', file=sys.stderr)
+        print(f'[Monitorize VKMS] After enrolling the MOK key and rebooting, run: {header_info["rebuild_command"]}',
+              file=sys.stderr)
+    else:
+        print(f'[Monitorize VKMS] DKMS preparation for {kernel} finished with state "{state}": {detail}',
+              file=sys.stderr)
+        print(f'[Monitorize VKMS] Package installation completed cleanly. Retry later with: '
+              f'{header_info["rebuild_command"]}', file=sys.stderr)
 
 
 if __name__ == '__main__':

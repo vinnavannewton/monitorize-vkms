@@ -280,7 +280,7 @@ def main() -> int:
     runtime.require_installed(Path(__file__).absolute())
     runtime.require_installed(Path(helper.__file__).absolute())
     settings = runtime.read_enrollment()
-    if settings is None or not settings['enabled']:
+    if settings is None or not settings['enabled'] or not runtime.enrollment_uses_vkms(settings):
         return 0
     lock = helper._acquire_lifecycle_lock()
     try:

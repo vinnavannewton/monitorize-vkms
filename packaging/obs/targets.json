@@ -1,0 +1,90 @@
+{
+  "api_url": "https://api.opensuse.org",
+  "web_url": "https://build.opensuse.org",
+  "package_name": "monitorize-vkms",
+  "packaging_policy": {
+    "dkms_source_only": true,
+    "precompiled_ko_shipped": false,
+    "weak_header_dependencies": true,
+    "universal_running_kernel_header_detection": true,
+    "secure_boot_mok_notices_preserved": true
+  },
+  "repositories": [
+    {
+      "target": "arch",
+      "obs_repository": "Arch_Extra",
+      "obs_path_project": "Arch:Extra",
+      "obs_path_repository": "standard",
+      "package_format": "PKG",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "optdepends",
+      "weak_header_packages": [
+        "linux-headers",
+        "linux-cachyos-headers",
+        "linux-zen-headers",
+        "linux-lts-headers",
+        "linux-hardened-headers"
+      ]
+    },
+    {
+      "target": "fedora-44",
+      "obs_repository": "Fedora_44",
+      "obs_path_project": "Fedora:44",
+      "obs_path_repository": "standard",
+      "package_format": "RPM",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "Recommends",
+      "weak_header_packages": ["kernel-devel"]
+    },
+    {
+      "target": "fedora-45",
+      "obs_repository": "Fedora_45",
+      "obs_path_project": "Fedora:45",
+      "obs_path_repository": "standard",
+      "package_format": "RPM",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "Recommends",
+      "weak_header_packages": ["kernel-devel"]
+    },
+    {
+      "target": "tumbleweed",
+      "obs_repository": "openSUSE_Tumbleweed",
+      "obs_path_project": "openSUSE:Factory",
+      "obs_path_repository": "snapshot",
+      "package_format": "RPM",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "Recommends",
+      "weak_header_packages": ["kernel-default-devel"]
+    },
+    {
+      "target": "ubuntu-24.04",
+      "obs_repository": "xUbuntu_24.04",
+      "obs_path_project": "Ubuntu:24.04",
+      "obs_path_repository": "universe",
+      "package_format": "DEB",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "Recommends",
+      "weak_header_packages": ["linux-headers-generic | linux-headers-amd64"]
+    },
+    {
+      "target": "ubuntu-26.04",
+      "obs_repository": "xUbuntu_26.04",
+      "obs_path_project": "Ubuntu:26.04",
+      "obs_path_repository": "universe",
+      "package_format": "DEB",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "Recommends",
+      "weak_header_packages": ["linux-headers-generic | linux-headers-amd64"]
+    },
+    {
+      "target": "debian-trixie",
+      "obs_repository": "Debian_13",
+      "obs_path_project": "Debian:13",
+      "obs_path_repository": "standard",
+      "package_format": "DEB",
+      "architectures": ["x86_64"],
+      "header_dep_mode": "Recommends",
+      "weak_header_packages": ["linux-headers-generic | linux-headers-amd64"]
+    }
+  ]
+}

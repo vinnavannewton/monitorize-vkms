@@ -60,7 +60,7 @@ class SessionDiscoveryTests(unittest.TestCase):
     def test_enrolled_inactive_local_desktop_does_not_relax_manual_or_remote_access(self):
         for allow_inactive, remote, expected in ((False, 'no', False), (True, 'no', True), (True, 'yes', False)):
             properties = f'Active=no\nRemote={remote}\nType=wayland\nDesktop=kde\nLeader=0\nUser=1000\n'
-            with self.subTest(allow_inactive=allow_inactive, remote=remote), patch.object(helper.shutil, 'which', return_value='/usr/bin/loginctl'), patch.object(helper.subprocess, 'run', side_effect=[SimpleNamespace(stdout='3'), SimpleNamespace(stdout=properties)]), patch.object(helper.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir='/home/test', pw_name='test')):
+            with self.subTest(allow_inactive=allow_inactive, remote=remote), patch.object(helper.shutil, 'which', return_value='/usr/bin/loginctl'), patch.object(helper.subprocess, 'run', side_effect=[SimpleNamespace(stdout='3'), SimpleNamespace(stdout=properties)]), patch.object(helper.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir='/home/test', pw_name='test')), patch.object(helper, '_session_connection_environment', return_value={'WAYLAND_DISPLAY': 'wayland-0'}):
                 if expected:
                     session, _ = helper._active_session(1000, allow_inactive=allow_inactive)
                     self.assertEqual(session, '3')

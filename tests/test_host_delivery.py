@@ -47,13 +47,30 @@ class HostDeliveryTests(unittest.TestCase):
     def test_removal_guard_rejects_enabled_or_protected_ownership(self):
         from unittest.mock import patch
         from monitorize_vkms import package_maintenance as maintenance
-        for settings,value in (({'enabled':True},None),({'enabled':False},{'protected':True})):
+        virtual_login = {'enabled': True, 'desktop_backend': 'compositor', 'create_login_virtual_display': True}
+        for settings,value in (({'enabled':True},None),({'enabled':False},{'protected':True}),(virtual_login,None)):
             with patch.object(maintenance,'read_enrollment',return_value=settings), \
                  patch.object(maintenance,'read_lease',return_value=value):
                 with self.assertRaises(RuntimeError):maintenance.assert_removal_safe()
-        with patch.object(maintenance,'read_enrollment',return_value=None), \
-             patch.object(maintenance,'read_lease',return_value=None):
-            maintenance.assert_removal_safe()
+        for settings in (None, {'enabled': True, 'desktop_backend': 'compositor'}):
+            with patch.object(maintenance,'read_enrollment',return_value=settings), \
+                 patch.object(maintenance,'read_lease',return_value=None):
+                maintenance.assert_removal_safe()
+
+    def test_source_update_leaves_existing_display_remote_login_running(self):
+        from unittest.mock import patch
+        from monitorize_vkms import managed_install
+
+        settings = {'enabled': True, 'desktop_backend': 'compositor'}
+        with patch('monitorize_vkms.boot_runtime.read_enrollment', return_value=settings), \
+             patch('monitorize_vkms.lease.read_lease', return_value=None), \
+             patch('monitorize_vkms.lease.named_slots', return_value=[]), \
+             patch.object(managed_install.Path, 'glob', return_value=[]), \
+             patch.object(managed_install.Path, 'exists', lambda path: path.name == 'remote-login.json'), \
+             patch.object(managed_install.subprocess, 'run') as run:
+            self.assertIsNone(managed_install.remote_lifecycle(1000))
+            managed_install.check_idle()
+            run.assert_not_called()
 
 
 class WlrDependencyDeliveryTests(unittest.TestCase):

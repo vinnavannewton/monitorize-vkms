@@ -518,6 +518,67 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if all_passed else 1
 
 
+def cmd_rebuild(args: argparse.Namespace) -> int:
+    from monitorize_vkms import kernel_build
+    from monitorize_vkms.kernel_headers import format_missing_headers_notice, inspect_kernel_headers
+
+    if os.geteuid() != 0:
+        msg = "Administrator privileges are required. Run: sudo monitorize-vkms rebuild"
+        if args.json:
+            return _json_error(msg, "permission_denied")
+        print(f"Error: {msg}", file=sys.stderr)
+        return 1
+
+    try:
+        fd = kernel_build.maintenance_lock(wait_seconds=10.0)
+    except BlockingIOError:
+        msg = "Another monitorize-vkms kernel build is already running; retry shortly."
+        if args.json:
+            return _json_error(msg, "busy")
+        print(f"Error: {msg}", file=sys.stderr)
+        return 1
+
+    try:
+        kernel_build.trusted_directory(kernel_build.SOURCE)
+        targets = kernel_build.ordered_kernels() if args.all_kernels else [args.kernel or os.uname().release]
+        results = []
+        all_ok = True
+        any_built = False
+        for kernel in targets:
+            kernel_build.validate_kernel_name(kernel)
+            header_info = inspect_kernel_headers(kernel, version=__version__)
+            res = kernel_build.prepare(kernel, replace_older=True, retry_failed=True) or {}
+            results.append(res)
+            state = res.get("state", "")
+            built_now = bool(res.get("built_now"))
+            if state != "prepared":
+                all_ok = False
+            elif built_now:
+                any_built = True
+            if not args.json:
+                if state == "prepared":
+                    if built_now:
+                        print(f"[Monitorize VKMS] Built and installed monitorize_vkms for kernel {kernel}.")
+                    else:
+                        print(f"[Monitorize VKMS] monitorize_vkms is already built and installed for kernel {kernel}.")
+                elif state == "waiting_headers":
+                    print(format_missing_headers_notice(header_info), file=sys.stderr)
+                else:
+                    print(f"[Monitorize VKMS] Kernel {kernel}: {state} — {res.get('detail', '')}", file=sys.stderr)
+        if args.json:
+            return _json_out({"success": all_ok, "results": results}, exit_code=0 if all_ok else 1)
+        if all_ok and any_built:
+            print("[Monitorize VKMS] Reboot your system to load the newly built module.")
+        return 0 if all_ok else 1
+    except (OSError, ValueError, RuntimeError) as exc:
+        if args.json:
+            return _json_error(str(exc), "rebuild_failed")
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        os.close(fd)
+
+
 def main(args: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="monitorize-vkms",
@@ -602,6 +663,14 @@ def main(args: list[str] | None = None) -> int:
     p_verify = subparsers.add_parser("verify", help="Verify the installed VKMS system without changes")
     p_verify.add_argument("--json", action="store_true")
 
+    p_rebuild = subparsers.add_parser(
+        "rebuild",
+        help="Build and install the monitorize_vkms DKMS module for the running or specified kernel (requires root)",
+    )
+    p_rebuild.add_argument("--kernel", metavar="RELEASE", help="Target kernel release (default: running kernel)")
+    p_rebuild.add_argument("--all", action="store_true", dest="all_kernels", help="Build for all installed kernels")
+    p_rebuild.add_argument("--json", action="store_true", help="Output result as machine-readable JSON")
+
     # doctor
     p_doc = subparsers.add_parser(
         "doctor", help="Diagnose environment and configuration issues"
@@ -643,6 +712,8 @@ def main(args: list[str] | None = None) -> int:
     elif parsed.command == "verify":
         from monitorize_vkms.verification import main as verify_main
         return verify_main(["--json"] if parsed.json else [])
+    elif parsed.command == "rebuild":
+        return cmd_rebuild(parsed)
     elif parsed.command == "doctor":
         return cmd_doctor(parsed)
 

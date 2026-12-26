@@ -16,6 +16,7 @@ import time
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from monitorize_vkms import __version__
+from monitorize_vkms.kernel_headers import inspect_kernel_headers
 from monitorize_vkms.secure_boot import check_enrollment, issuer_signer
 
 STATE = Path('/var/lib/monitorize-vkms/kernel-builds')
@@ -200,34 +201,69 @@ def signing_check(module):
             and run('modinfo', '-F', 'signer', module, timeout=10) == signer
         )
         if matches_key_id or matches_issuer_serial:
-            check_enrollment(certificate)
+            try:
+                check_enrollment(certificate)
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f'Secure Boot: {exc}. '
+                    f'Run "sudo mokutil --import {certificate}", reboot, and confirm enrollment in MOK Manager '
+                    '(or disable Secure Boot in firmware).'
+                ) from None
             return
-    raise RuntimeError('Secure Boot: enroll the certificate matching the module signing key; custom signing configuration requires manual verification')
+    raise RuntimeError(
+        'Secure Boot: enroll the certificate matching the module signing key; '
+        'custom signing configuration requires manual verification.'
+    )
 
 
-def prepare(kernel, *, timeout=DEFAULT_TIMEOUT):
+def _version_installed_in_dkms(kernel, version):
+    try:
+        status = run('dkms', 'status', '-m', 'monitorize-vkms', '-v', version, '-k', kernel, timeout=10)
+    except RuntimeError:
+        return False
+    return bool(re.search(r'[:,]\s*(?:installed|weak-installed)(?:$|,)', status, re.M))
+
+
+def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_failed=False):
     validate_kernel_name(kernel)
     headers = MODULES / kernel / 'build'
+    if MODULES == Path('/lib/modules') and not headers.exists():
+        alt_headers = Path('/usr/lib/modules') / kernel / 'build'
+        if alt_headers.exists():
+            headers = alt_headers
     value = dict(kernel=kernel, version=__version__, updated=int(time.time()), state='queued')
+    built_now = False
     try:
         if not headers_ready(headers):
-            value.update(state='waiting_headers', detail='Install matching kernel development files')
-            return
+            header_info = inspect_kernel_headers(kernel, modules_dir=headers.parent.parent, version=__version__)
+            value.update(
+                state='waiting_headers',
+                detail=str(header_info['message']),
+                headers_status=str(header_info['status']),
+                flavor=str(header_info['flavor']),
+                custom_kernel=bool(header_info['custom_kernel']),
+                header_package=str(header_info['header_package']),
+                install_command=str(header_info['install_command']),
+                rebuild_command=str(header_info['rebuild_command']),
+            )
+            return {**value, 'built_now': False}
         stamp = fingerprint(headers)
         value['fingerprint'] = stamp
         try:
             old = json.loads((STATE / (kernel + '.json')).read_text())
         except (OSError, ValueError):
             old = {}
-        if old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
+        if not retry_failed and old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
             value.update(state='build_failed', detail=old.get('detail', 'Build failed'))
-            return
-        # Already installed modules are preserved, never force-replaced by this worker.
+            return {**value, 'built_now': False}
+        # Already installed modules are preserved by the background worker unless
+        # replace_older=True (used by package post-install / explicit rebuild).
         try:
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
         except RuntimeError:
             module = ''
-        if not module:
+        need_build = not module or (replace_older and not _version_installed_in_dkms(kernel, __version__))
+        if need_build:
             value['state'] = 'building'
             save(kernel, value)
             try:
@@ -247,11 +283,16 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT):
             # distro defaults in /etc/dkms/framework.conf never load modules,
             # restart systemd-modules-load, or regenerate all initramfs images
             # during unattended preparation.
-            run('dkms', 'install', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
+            install_args = [
+                'dkms', 'install', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
                 '--directive', 'modprobe_on_install=',
                 '--directive', 'post_transaction=',
-                timeout=timeout)
+            ]
+            if replace_older and module:
+                install_args.append('--force')
+            run(*install_args, timeout=timeout)
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
+            built_now = True
         if not any(part in module for part in ('/extra/', '/updates/')):
             raise RuntimeError('Unexpected external module installation path')
         vermagic = run('modinfo', '-F', 'vermagic', module, timeout=10).split()
@@ -259,12 +300,19 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT):
             raise RuntimeError('Module kernel identity mismatch')
         signing_check(module)
         value.update(state='prepared', detail='Installed for this kernel; runtime acceptance requires boot verification')
+        if built_now and kernel == os.uname().release:
+            try:
+                from monitorize_vkms.verification import record_reboot
+                record_reboot()
+            except (OSError, PermissionError, ValueError):
+                pass
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         if value['state'] != 'build_failed':
             value['state'] = 'needs_attention'
         value['detail'] = str(error)[-8000:]
     finally:
         save(kernel, value)
+    return {**value, 'built_now': built_now}
 
 
 def parse_args(argv=None):

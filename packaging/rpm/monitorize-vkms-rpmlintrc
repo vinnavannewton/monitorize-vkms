@@ -1,0 +1,13 @@
+# openSUSE Tumbleweed rpmlint filters for the monitorize-vkms DKMS package.
+# DKMS intentionally installs kernel module C/H sources under /usr/src/<pkg>-<ver>/.
+addFilter("devel-file-in-non-devel-package /usr/src/monitorize-vkms-")
+addFilter("filelist-forbidden-fhs23 /usr/src/monitorize-vkms-")
+# Third-party OBS home repository D-Bus and Polkit policy files.
+addFilter("dbus-file-unauthorized")
+addFilter("polkit-untracked-privilege")
+addFilter("polkit-user-privilege")
+# Systemd units are enabled via package_maintenance.py without starting bootstrap on a live GPU.
+addFilter("systemd-service-without-service_")
+# Cross-distro helper scripts use #!/usr/bin/env bash and shared library copies.
+addFilter("env-script-interpreter")
+addFilter("non-executable-script /usr/lib/monitorize-vkms/")

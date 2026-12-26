@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import stat
 
+from monitorize_vkms.kernel_headers import inspect_kernel_headers
+
 REBOOT_RECORD = '/var/lib/monitorize-vkms/reboot-required.json'
 
 
@@ -41,10 +43,15 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
                         message='Monitorize VKMS not installed', checks=[], reboot_required=False)
         version_file = path('/usr/lib/monitorize-vkms/VERSION')
         version = version_file.read_text().strip() if version_file.is_file() else ''
+        header_info = inspect_kernel_headers(kernel, root=root, version=version or None)
         check('Installed version', bool(re.fullmatch(r'\d+\.\d+(?:\.\d+)?', version)), version)
-        check('Module installed for running kernel', code == 0 and module.startswith(
+        module_installed = code == 0 and module.startswith(
             (f'/lib/modules/{kernel}/updates/', f'/lib/modules/{kernel}/extra/',
-             f'/usr/lib/modules/{kernel}/updates/', f'/usr/lib/modules/{kernel}/extra/')), module)
+             f'/usr/lib/modules/{kernel}/updates/', f'/usr/lib/modules/{kernel}/extra/'))
+        module_detail = module
+        if not module_installed and not header_info['headers_present']:
+            module_detail = str(header_info['message'])
+        check('Module installed for running kernel', module_installed, module_detail)
         if code == 0:
             _, name = command('modinfo', '-F', 'name', module)
             _, vermagic = command('modinfo', '-F', 'vermagic', module)
@@ -115,8 +122,11 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
         state = 'restart_required' if reboot else 'working' if passed else 'needs_attention'
         message = {'restart_required': 'System restart required', 'working': 'Verified — working',
                    'needs_attention': 'Needs attention'}[state]
+        header_warning = '' if (module_installed or header_info['headers_present']) else str(header_info['message'])
         return dict(schema_version=1, installed=True, version=version, state=state,
-                    message=message, checks=checks, reboot_required=reboot, kernel_builds=kernel_builds)
+                    message=message, checks=checks, reboot_required=reboot,
+                    kernel_builds=kernel_builds, kernel_headers=header_info,
+                    header_warning=header_warning)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return dict(schema_version=1, installed=installed, version=version, state='could_not_verify',
                     message='Could not verify installation', detail=str(error), checks=checks, reboot_required=False)

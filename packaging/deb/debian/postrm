@@ -1,7 +1,13 @@
 #!/bin/sh
 set -e
 if [ "$1" = remove ]; then
-    dkms remove -m monitorize-vkms -v 1.6 --all
-    systemctl daemon-reload
+    if command -v dkms >/dev/null 2>&1 && [ -d /var/lib/dkms/monitorize-vkms ]; then
+        set +e
+        dkms remove -m monitorize-vkms -v 1.6 --all
+        set -e
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
 fi
 #DEBHELPER#

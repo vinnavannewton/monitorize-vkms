@@ -1,13 +1,16 @@
 Source: monitorize-vkms
 Section: kernel
 Priority: optional
-Maintainer: Monitorize contributors <noreply@example.com>
-Build-Depends: debhelper-compat (= 13), python3 (>= 3.11), python3-dbus, python3-gi
+Maintainer: vinnavannewton <vinnavannewton@proton.me>
+Homepage: https://github.com/vinnavannewton/monitorize-vkms
+Build-Depends: debhelper-compat (= 13), python3 (>= 3.11), python3-dbus, python3-gi, git
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
 
 Package: monitorize-vkms
 Architecture: all
 Depends: ${misc:Depends}, python3 (>= 3.11), python3-dbus, python3-gi, dkms, pkexec, systemd, util-linux, wlr-randr
-Description: Monitorize VKMS host and protected remote-login display support
- Includes DKMS sources and userspace host lifecycle services.
+Recommends: linux-headers-generic | linux-headers-amd64
+Description: Monitorize VKMS host and protected remote-login display support (DKMS)
+ Includes DKMS kernel module sources and userspace host D-Bus lifecycle services
+ for Monitorize virtual displays.

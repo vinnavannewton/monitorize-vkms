@@ -61,6 +61,12 @@ def read_enrollment(path: Path = ENROLLMENT) -> dict | None:
     return settings
 
 
+def enrollment_uses_vkms(settings: dict) -> bool:
+    """Legacy enrollments use VKMS until Monitorize records another backend."""
+    return (settings.get('desktop_backend') != 'compositor'
+            or settings.get('create_login_virtual_display', False) is not False)
+
+
 def local_sessions() -> list[dict]:
     def loginctl(*arguments):
         result = subprocess.run(['/usr/bin/loginctl', *arguments],

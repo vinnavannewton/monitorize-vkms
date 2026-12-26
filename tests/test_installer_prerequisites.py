@@ -29,8 +29,12 @@ class InstallerPrerequisitesTest(unittest.TestCase):
             efi_path = root / "efi"
             if efi:
                 efi_path.mkdir()
-            check = function("check_prerequisites").replace(
-                "/sys/firmware/efi", shlex.quote(str(efi_path))
+            systemd_path = root / "systemd"
+            systemd_path.mkdir()
+            check = (
+                function("check_prerequisites")
+                .replace("/sys/firmware/efi", shlex.quote(str(efi_path)))
+                .replace("/run/systemd/system", shlex.quote(str(systemd_path)))
             )
             script = f"""
                 set -euo pipefail
