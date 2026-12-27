@@ -3,10 +3,29 @@
 KDIR ?= /lib/modules/$(shell uname -r)/build
 
 # External-module builds do not inherit the toolchain used to build the
-# kernel. Select Kbuild's LLVM toolchain when the target kernel was built by
-# Clang (otherwise Kbuild may combine Clang's `-mlinker` setting with GNU ld).
-KBUILD_LLVM := $(shell if grep -h -q '^CONFIG_CC_IS_CLANG=y' \
-	'$(KDIR)/.config' '$(KDIR)/include/config/auto.conf' 2>/dev/null; then printf 'LLVM=1'; fi)
+# kernel. Select Kbuild's LLVM toolchain when the target kernel was built with
+# Clang + LLD (otherwise Kbuild may combine Clang's `-mlinker` setting with GNU
+# ld), or CC=clang when built with Clang + GNU binutils.
+KBUILD_IS_CLANG := $(shell if grep -h -q '^CONFIG_CC_IS_CLANG=y' \
+	'$(KDIR)/.config' '$(KDIR)/include/config/auto.conf' 2>/dev/null; then printf '1'; fi)
+KBUILD_IS_LLD := $(shell if grep -h -q '^CONFIG_LD_IS_LLD=y' \
+	'$(KDIR)/.config' '$(KDIR)/include/config/auto.conf' 2>/dev/null; then printf '1'; fi)
+
+ifeq ($(KBUILD_IS_CLANG),1)
+ifeq ($(KBUILD_IS_LLD),1)
+KBUILD_TOOLCHAIN := LLVM=1
+PROBE_TOOLCHAIN := --llvm
+VKMS_NM := llvm-nm
+else
+KBUILD_TOOLCHAIN := CC=clang
+PROBE_TOOLCHAIN := --cc clang
+VKMS_NM := nm
+endif
+else
+KBUILD_TOOLCHAIN :=
+PROBE_TOOLCHAIN :=
+VKMS_NM := nm
+endif
 
 FEATURE_HEADER := $(CURDIR)/vkms_oot_features.h
 ATOMIC_API_PROBE := $(CURDIR)/../../scripts/probe-drm-atomic-api.sh
@@ -37,8 +56,8 @@ monitorize_vkms-y := \
 	vkms_luts.o
 
 all: $(FEATURE_HEADER)
-	$(MAKE) -C $(KDIR) M=$(CURDIR) $(KBUILD_LLVM) modules
-	@symbols="$$(nm -a monitorize_vkms.ko)" || { \
+	$(MAKE) -C $(KDIR) M=$(CURDIR) $(KBUILD_TOOLCHAIN) modules
+	@symbols="$$($(VKMS_NM) -a monitorize_vkms.ko)" || { \
 		echo "could not inspect monitorize_vkms.ko exports" >&2; \
 		exit 1; \
 	}; \
@@ -48,10 +67,10 @@ all: $(FEATURE_HEADER)
 	fi
 
 $(FEATURE_HEADER): FORCE $(ATOMIC_API_PROBE)
-	$(SHELL) $(ATOMIC_API_PROBE) --kdir "$(KDIR)" --output "$@" $(if $(KBUILD_LLVM),--llvm,)
+	$(SHELL) $(ATOMIC_API_PROBE) --kdir "$(KDIR)" --output "$@" $(PROBE_TOOLCHAIN)
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) $(KBUILD_LLVM) clean
+	$(MAKE) -C $(KDIR) M=$(CURDIR) $(KBUILD_TOOLCHAIN) clean
 	$(RM) $(FEATURE_HEADER)
 
 FORCE:
