@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?\Z")
-MAINTAINER = "vinnavannewton <vinnavannewton@proton.me>"
+MAINTAINER = "vinnavannewton <me@vinnavan.com>"
 
 
 class BumpError(Exception):

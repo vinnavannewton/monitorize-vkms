@@ -1,6 +1,6 @@
 # monitorize-vkms
 
-[![Version 1.6](https://img.shields.io/badge/version-1.6-blue)](VERSION)
+[![Version 1.7](https://img.shields.io/badge/version-1.7-blue)](VERSION)
 
 Standalone virtual display tool and out-of-tree VKMS kernel module for Linux.
 
@@ -65,156 +65,17 @@ monitorize-vkms uninstall
 
 ---
 
-## Prerequisites
-
-Monitorize VKMS builds an out-of-tree kernel module with DKMS. Install build
-files matching your currently running kernel before running the installer.
-Kernel API support is determined by compiling against the installed kernel headers, not by the kernel version string alone.
-The commands below are for the standard kernel in each distribution.
-
-### Arch Linux
-
-Update and reboot first so the kernel development files match the running
-kernel:
-
-```bash
-sudo pacman -Syu
-sudo reboot
-```
-
-After reboot, for the standard `linux` kernel:
-
-```bash
-sudo pacman -S --needed git dkms base-devel linux-headers python python-dbus python-gobject polkit mokutil wlr-randr
-```
-
-Use the header package for your kernel instead of `linux-headers` when needed:
-
-| Kernel package   | Header package           |
-| ---------------- | ------------------------ |
-| `linux`          | `linux-headers`          |
-| `linux-lts`      | `linux-lts-headers`      |
-| `linux-zen`      | `linux-zen-headers`      |
-| `linux-hardened` | `linux-hardened-headers` |
-
-Custom and AUR kernels need their corresponding header package.
-
-### Omarchy
-
-Update your system:
-
-```bash
-sudo pacman -Syu
-```
-
-If the kernel was updated, reboot before continuing:
-
-```bash
-sudo reboot
-```
-
-Install dependencies for the standard `linux-omarchy` kernel:
-
-```bash
-sudo pacman -S --needed git dkms base-devel linux-omarchy-headers python python-dbus python-gobject polkit mokutil wlr-randr
-```
-
-### CachyOS
-
-Update your system. If the kernel was updated, reboot before continuing.
-
-```bash
-sudo pacman -Syu
-```
-
-Install dependencies for the standard `linux-cachyos` kernel:
-
-```bash
-sudo pacman -S --needed git dkms base-devel linux-cachyos-headers python python-dbus python-gobject polkit mokutil wlr-randr
-```
-
-For `linux-cachyos-lts`, use `linux-cachyos-lts-headers`.
-
-### Fedora
-
-Update and reboot first so the kernel development files match the running
-kernel:
-
-```bash
-sudo dnf update -y
-sudo reboot
-```
-
-```bash
-sudo dnf install -y git dkms gcc make "kernel-devel-$(uname -r)" python3 python3-dbus python3-gobject polkit mokutil wlr-randr
-```
-
-### Ubuntu / Debian
-
-Update and reboot first so the kernel development files match the running kernel:
-
-```bash
-sudo apt update
-sudo apt upgrade -y
-sudo reboot
-```
-
-```bash
-sudo apt install -y git dkms build-essential "linux-headers-$(uname -r)" python3 python3-dbus python3-gi pkexec mokutil wlr-randr
-```
-
-### openSUSE Tumbleweed
-
-Update and reboot first so the kernel development files match the running
-kernel:
-
-```bash
-sudo zypper dup
-sudo reboot
-```
-
-After reboot, for the standard `kernel-default` kernel:
-
-```bash
-sudo zypper install git dkms gcc make kernel-devel kernel-default-devel python3 pkexec mokutil wlr-randr
-```
-
-Other kernel flavors need their matching `kernel-<flavor>-devel` package.
-
-### Verify kernel headers
-
-This is the build file the installer checks for the running kernel:
-
-```bash
-test -f "/lib/modules/$(uname -r)/build/Makefile" \
-  && echo "Kernel headers OK for $(uname -r)" \
-  || echo "ERROR: Matching kernel headers are missing for $(uname -r)"
-```
-
----
-
 ## Installation
 
-```sh
-git clone https://github.com/vinnavannewton/monitorize-vkms.git
-cd monitorize-vkms
-sudo ./install.sh
-```
+`monitorize-vkms` ships as a DKMS package through the official Monitorize repository (`https://repo.vinnavan.com`), direct GitHub Release packages, or source install. Follow your distribution's installation guide:
 
-If errors stop there!, else continue to reboot.
+- [Fedora](https://github.com/vinnavannewton/monitorize-vkms/wiki/Fedora-installation)
+- [Arch Linux (including CachyOS & Omarchy)](https://github.com/vinnavannewton/monitorize-vkms/wiki/Arch-installation)
+- [Ubuntu / Debian](https://github.com/vinnavannewton/monitorize-vkms/wiki/Ubuntu-installation)
+- [openSUSE Tumbleweed](https://github.com/vinnavannewton/monitorize-vkms/wiki/openSUSE-Tumbleweed-installation)
+- [Other Distros](https://github.com/vinnavannewton/monitorize-vkms/wiki/Other-Distros-installation)
 
-```sh
-sudo reboot
-```
-
-After installing verify:
-
-```sh
-cd scripts
-./verify-install.sh
-```
-
-If everything is a pass, then your done!
+> **Note:** Immutable distributions (such as Bazzite, Fedora Silverblue/Kinoite, and SteamOS) are not supported for `monitorize-vkms` DKMS kernel modules. Use Monitorize's Flatpak with compositor-native virtual displays instead.
 
 ---
 

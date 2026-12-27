@@ -1,7 +1,7 @@
 Source: monitorize-vkms
 Section: kernel
 Priority: optional
-Maintainer: vinnavannewton <vinnavannewton@proton.me>
+Maintainer: vinnavannewton <me@vinnavan.com>
 Homepage: https://github.com/vinnavannewton/monitorize-vkms
 Build-Depends: debhelper-compat (= 13), python3 (>= 3.11), python3-dbus, python3-gi, git
 Standards-Version: 4.6.2

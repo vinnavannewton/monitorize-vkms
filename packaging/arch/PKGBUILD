@@ -1,6 +1,6 @@
 # Build from a release tarball (OBS / makepkg) or local source checkout.
 pkgname=monitorize-vkms
-pkgver=1.6
+pkgver=1.7
 pkgrel=1
 pkgdesc='Monitorize virtual displays with protected remote-login host support (DKMS)'
 arch=('any')

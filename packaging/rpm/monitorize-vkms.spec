@@ -1,5 +1,5 @@
 Name: monitorize-vkms
-Version: 1.6
+Version: 1.7
 Release: 1%{?dist}
 Summary: Monitorize virtual display host with protected remote-login lifecycle (DKMS)
 License: GPL-2.0-only
@@ -90,5 +90,8 @@ fi
 %license LICENSE
 
 %changelog
+* Sun Dec 27 2026 vinnavannewton <me@vinnavan.com> - 1.7-1
+- Release Monitorize VKMS 1.7 with official repo.vinnavan.com packaging and wiki documentation.
+
 * Sat Dec 26 2026 vinnavannewton <vinnavannewton@proton.me> - 1.6-1
 - Ship DKMS source package with weak kernel-header dependencies and universal header detection.
