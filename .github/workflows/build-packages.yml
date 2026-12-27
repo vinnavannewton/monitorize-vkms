@@ -1,0 +1,100 @@
+name: Build DKMS packages
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+      - "monitorize-vkms-v*"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create or update GitHub Release monitorize-vkms-v<VERSION> with built DKMS packages"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vkms-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Python unit tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-dbus python3-gi
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+
+  build:
+    name: Build ${{ matrix.target }} DKMS package
+    needs: unit-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [arch, fedora, tumbleweed, deb]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build ${{ matrix.target }} package
+        run: |
+          chmod +x packaging/build-packages.sh
+          ./packaging/build-packages.sh --target "${{ matrix.target }}" --out-dir dist/packages
+      - name: Upload ${{ matrix.target }} package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitorize-vkms-${{ matrix.target }}
+          path: dist/packages/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish DKMS packages to GitHub Release
+    needs: build
+    if: >-
+      startsWith(github.ref, 'refs/tags/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built DKMS packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: monitorize-vkms-*
+          path: release-assets
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          else
+            tag="monitorize-vkms-v${version}"
+          fi
+          ls -lh release-assets
+          if gh release view "${tag}" --repo "${GH_REPO}" >/dev/null 2>&1; then
+            gh release upload "${tag}" release-assets/* --repo "${GH_REPO}" --clobber
+          else
+            gh release create "${tag}" release-assets/* \
+              --repo "${GH_REPO}" \
+              --title "Monitorize VKMS ${version}" \
+              --notes "DKMS packages for Arch Linux, Fedora, openSUSE Tumbleweed, and Debian/Ubuntu."
+          fi
