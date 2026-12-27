@@ -70,7 +70,7 @@ monitorize-vkms uninstall
 `monitorize-vkms` ships as a DKMS package through the official Monitorize repository (`https://repo.vinnavan.com`), direct GitHub Release packages, or source install. Follow your distribution's installation guide:
 
 - [Fedora](https://github.com/vinnavannewton/monitorize-vkms/wiki/Fedora-installation)
-- [Arch Linux (including CachyOS & Omarchy)](https://github.com/vinnavannewton/monitorize-vkms/wiki/Arch-installation)
+- [Arch Linux](https://github.com/vinnavannewton/monitorize-vkms/wiki/Arch-installation)
 - [Ubuntu / Debian](https://github.com/vinnavannewton/monitorize-vkms/wiki/Ubuntu-installation)
 - [openSUSE Tumbleweed](https://github.com/vinnavannewton/monitorize-vkms/wiki/openSUSE-Tumbleweed-installation)
 - [Other Distros](https://github.com/vinnavannewton/monitorize-vkms/wiki/Other-Distros-installation)
