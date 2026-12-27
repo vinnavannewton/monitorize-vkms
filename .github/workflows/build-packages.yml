@@ -100,11 +100,14 @@ jobs:
           fi
 
       - name: Trigger project-monitorize repository publish (optional)
-        if: ${{ secrets.REPO_PUBLISH_DISPATCH_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ secrets.REPO_PUBLISH_DISPATCH_TOKEN }}
         run: |
           set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "REPO_PUBLISH_DISPATCH_TOKEN not configured; skipping cross-repo repository_dispatch."
+            exit 0
+          fi
           version="$(tr -d '[:space:]' < VERSION)"
           gh api repos/vinnavannewton/project-monitorize/dispatches \
             -f event_type=vkms-release \
