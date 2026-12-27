@@ -79,28 +79,6 @@ monitorize-vkms uninstall
 
 ---
 
-## Updating
-
-Run as your normal user:
-
-```sh
-monitorize-vkms update
-```
-
-For an older installation without a saved checkout location, or if you moved it:
-
-```sh
-monitorize-vkms update --source /path/to/monitorize-vkms
-```
-
-To rerun installation from the existing source without fetching updates:
-
-```sh
-monitorize-vkms reinstall
-```
-
----
-
 ## Verification & Troubleshooting
 
 Check health using the built-in doctor command:
@@ -114,19 +92,6 @@ Or run the low-level verification script:
 ```sh
 ./scripts/verify-install.sh
 ```
-
----
-
-## Uninstallation
-
-```sh
-monitorize-vkms uninstall
-# Or, from the source checkout:
-sudo ./uninstall.sh
-sudo reboot
-```
-
-This removes the DKMS module, bootstrap service, CLI, helper, and Polkit policy, and restores any previous modprobe configuration.
 
 ---
 
