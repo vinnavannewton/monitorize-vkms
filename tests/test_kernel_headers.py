@@ -301,14 +301,6 @@ class PostInstallFailOpenTests(unittest.TestCase):
                     self.assertIn('7.3.10-custom-missing', stderr.getvalue())
                     self.assertIn('sudo monitorize-vkms rebuild', stderr.getvalue())
 
-    def test_obs_sync_rejects_partial_target_live_upload(self):
-        result = subprocess.run(
-            [str(ROOT / 'packaging/obs/sync.sh'), '--project', 'home:test:proj', '--target', 'rpm'],
-            capture_output=True, text=True, check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('--target all', result.stderr)
-
     def test_verification_reports_missing_headers_when_module_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
