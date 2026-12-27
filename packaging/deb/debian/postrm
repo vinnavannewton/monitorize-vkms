@@ -3,7 +3,7 @@ set -e
 if [ "$1" = remove ]; then
     if command -v dkms >/dev/null 2>&1 && [ -d /var/lib/dkms/monitorize-vkms ]; then
         set +e
-        dkms remove -m monitorize-vkms -v 1.7 --all
+        dkms remove -m monitorize-vkms -v 1.8 --all
         set -e
     fi
     if [ -d /run/systemd/system ]; then
