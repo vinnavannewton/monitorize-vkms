@@ -98,3 +98,14 @@ jobs:
               --title "Monitorize VKMS ${version}" \
               --notes "DKMS packages for Arch Linux, Fedora, openSUSE Tumbleweed, and Debian/Ubuntu."
           fi
+
+      - name: Trigger project-monitorize repository publish (optional)
+        if: ${{ secrets.REPO_PUBLISH_DISPATCH_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.REPO_PUBLISH_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          gh api repos/vinnavannewton/project-monitorize/dispatches \
+            -f event_type=vkms-release \
+            -f "client_payload[version]=${version}"

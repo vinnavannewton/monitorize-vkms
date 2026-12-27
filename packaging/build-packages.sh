@@ -22,8 +22,12 @@ EOF
 
 while (( $# > 0 )); do
     case "$1" in
-        --target) TARGET="$2"; shift 2 ;;
-        --out-dir) OUT_DIR="$2"; shift 2 ;;
+        --target)
+            (( $# >= 2 )) || { echo "error: --target requires a value" >&2; usage >&2; exit 2; }
+            TARGET="$2"; shift 2 ;;
+        --out-dir)
+            (( $# >= 2 )) || { echo "error: --out-dir requires a value" >&2; usage >&2; exit 2; }
+            OUT_DIR="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
