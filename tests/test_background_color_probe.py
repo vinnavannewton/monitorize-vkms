@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,7 @@ if error:
             self.assertIn('CC=clang', line.split())
             self.assertNotIn('LLVM=1', line.split())
 
+    @unittest.skipUnless(shutil.which('make'), 'make is not installed')
     def test_makefile_selects_toolchain_from_kernel_config(self):
         cases = (
             ('', '', '', 'nm'),

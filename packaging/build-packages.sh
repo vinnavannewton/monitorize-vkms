@@ -115,7 +115,7 @@ build_rpm() {
             --volume "${stage}:/work:Z" \
             "${image}" \
             bash -euxo pipefail -c '
-                dnf -y install rpm-build python3 python3-dbus python3-gobject systemd-rpm-macros git
+                dnf -y install rpm-build make python3 python3-dbus python3-gobject systemd-rpm-macros git
                 rpmbuild -bb --define "_topdir /work" /work/SPECS/monitorize-vkms.spec
             '
     else
