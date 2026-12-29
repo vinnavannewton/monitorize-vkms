@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import stat
 import subprocess
@@ -18,6 +19,7 @@ if __name__ == '__main__':
 from monitorize_vkms import __version__
 from monitorize_vkms.kernel_headers import inspect_kernel_headers
 from monitorize_vkms.secure_boot import check_enrollment, issuer_signer
+from monitorize_vkms.terminal_ui import get_active_progress
 
 STATE = Path('/var/lib/monitorize-vkms/kernel-builds')
 MODULES = Path('/lib/modules')
@@ -29,7 +31,96 @@ LOCK_WAIT_SECONDS = 5.0
 LOCK_POLL_INTERVAL = 0.25
 
 
+def _report_dkms_line(progress, subcommand, line):
+    low = line.strip().lower()
+    if not low:
+        return
+    if 'cleaning build area' in low:
+        progress.substatus(
+            'Cleaning DKMS build area...',
+            percent=38 if subcommand == 'build' else 88,
+        )
+    elif 'building module' in low:
+        progress.substatus('Compiling kernel module via DKMS...', percent=48)
+    elif 'signing module' in low:
+        progress.substatus('Signing monitorize_vkms kernel module...', percent=68)
+    elif 'installing' in low and subcommand == 'install':
+        progress.substatus('Installing monitorize_vkms kernel module...', percent=84)
+    elif 'depmod' in low:
+        progress.substatus('Updating kernel module dependencies (depmod)...', percent=90)
+
+
+def _run_with_progress(args, timeout, progress):
+    subcommand = args[1] if len(args) > 1 else ''
+    process = subprocess.Popen(
+        list(args),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    pipe_fd = process.stdout.fileno()
+    deadline = time.monotonic() + timeout
+    tail_bytes = bytearray()
+    pending = ''
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise RuntimeError('Command timed out: ' + args[0])
+            ready, _, _ = select.select([pipe_fd], [], [], min(0.25, remaining))
+            if ready:
+                chunk = os.read(pipe_fd, 4096)
+                if not chunk:
+                    break
+                tail_bytes.extend(chunk)
+                if len(tail_bytes) > 16384:
+                    del tail_bytes[:-16384]
+                pending += chunk.decode('utf-8', errors='replace')
+                while '\n' in pending or '\r' in pending:
+                    sep_n = pending.find('\n')
+                    sep_r = pending.find('\r')
+                    positions = [p for p in (sep_n, sep_r) if p != -1]
+                    cut = min(positions)
+                    line = pending[:cut]
+                    pending = pending[cut + 1:]
+                    _report_dkms_line(progress, subcommand, line)
+            elif process.poll() is not None:
+                # Drain any remaining buffered output after exit.
+                while True:
+                    chunk = os.read(pipe_fd, 4096)
+                    if not chunk:
+                        break
+                    tail_bytes.extend(chunk)
+                    if len(tail_bytes) > 16384:
+                        del tail_bytes[:-16384]
+                break
+        if pending:
+            _report_dkms_line(progress, subcommand, pending)
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise RuntimeError('Command timed out: ' + args[0])
+    finally:
+        try:
+            process.stdout.close()
+        except OSError:
+            pass
+    output = tail_bytes[-8000:].decode('utf-8', errors='replace')
+    if process.returncode:
+        raise RuntimeError(output or str(args))
+    return output.strip()
+
+
 def run(*args, timeout=600):
+    progress = get_active_progress()
+    if progress is not None and len(args) >= 2 and args[0] == 'dkms' and args[1] in ('build', 'install'):
+        return _run_with_progress(args, timeout, progress)
     with tempfile.TemporaryFile(mode='w+') as log:
         process = subprocess.Popen(list(args), stdout=log, stderr=log, start_new_session=True)
         try:
@@ -233,7 +324,10 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
             headers = alt_headers
     value = dict(kernel=kernel, version=__version__, updated=int(time.time()), state='queued')
     built_now = False
+    progress = get_active_progress()
     try:
+        if progress is not None:
+            progress.step(10, f'Checking kernel headers for {kernel}')
         if not headers_ready(headers):
             header_info = inspect_kernel_headers(kernel, modules_dir=headers.parent.parent, version=__version__)
             value.update(
@@ -247,6 +341,8 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
                 rebuild_command=str(header_info['rebuild_command']),
             )
             return {**value, 'built_now': False}
+        if progress is not None:
+            progress.step(20, 'Validating DKMS source tree')
         stamp = fingerprint(headers)
         value['fingerprint'] = stamp
         try:
@@ -256,6 +352,8 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
         if not retry_failed and old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
             value.update(state='build_failed', detail=old.get('detail', 'Build failed'))
             return {**value, 'built_now': False}
+        if progress is not None:
+            progress.step(28, f'Checking installed module for {kernel}')
         # Already installed modules are preserved by the background worker unless
         # replace_older=True (used by package post-install / explicit rebuild).
         try:
@@ -266,6 +364,8 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
         if need_build:
             value['state'] = 'building'
             save(kernel, value)
+            if progress is not None:
+                progress.step(35, f'Compiling monitorize_vkms v{__version__} via DKMS')
             try:
                 run('dkms', 'build', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
                     '--directive', 'parallel_jobs=2', timeout=timeout)
@@ -273,12 +373,16 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
                 if not str(error).startswith('Command timed out:'):
                     value['state'] = 'build_failed'
                 raise
+            if progress is not None:
+                progress.step(72, 'Checking module signature & Secure Boot trust')
             candidates = list((DKMS_TREE / __version__ / kernel).glob('*/module/monitorize_vkms.ko*'))
             if len(candidates) != 1:
                 raise RuntimeError('Cannot identify signed DKMS artifact')
             signing_check(str(candidates[0]))
             value['state'] = 'installing'
             save(kernel, value)
+            if progress is not None:
+                progress.step(78, f'Installing monitorize_vkms for {kernel}')
             # Clear modprobe_on_install and post_transaction per invocation so
             # distro defaults in /etc/dkms/framework.conf never load modules,
             # restart systemd-modules-load, or regenerate all initramfs images
@@ -293,6 +397,8 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
             run(*install_args, timeout=timeout)
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
             built_now = True
+        if progress is not None:
+            progress.step(92, f'Verifying module metadata for {kernel}')
         if not any(part in module for part in ('/extra/', '/updates/')):
             raise RuntimeError('Unexpected external module installation path')
         vermagic = run('modinfo', '-F', 'vermagic', module, timeout=10).split()

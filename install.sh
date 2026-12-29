@@ -78,6 +78,26 @@ log() { printf '[Monitorize VKMS] %s\n' "$*"; }
 warn() { printf '[Monitorize VKMS] Warning: %s\n' "$*" >&2; }
 die() { printf '[Monitorize VKMS] Error: %s\n' "$*" >&2; exit 1; }
 
+step_progress() {
+	local current="$1" total="$2" label="$3"
+	local width=20 pct=$(( current * 100 / total ))
+	local filled=$(( current * width / total ))
+	local empty=$(( width - filled ))
+	local i bar=""
+	if [[ -t 1 && "${TERM:-}" != dumb && -z "${NO_COLOR:-}" ]]; then
+		local fill_str="" empty_str=""
+		for ((i = 0; i < filled; i++)); do fill_str+="█"; done
+		for ((i = 0; i < empty; i++)); do empty_str+="░"; done
+		printf '\n\033[1;36m[%d/%d]\033[0m [\033[1;36m%s\033[2;37m%s\033[0m] %3d%%  \033[1m%s\033[0m\n' \
+			"$current" "$total" "$fill_str" "$empty_str" "$pct" "$label"
+	else
+		for ((i = 0; i < filled; i++)); do bar+="#"; done
+		for ((i = 0; i < empty; i++)); do bar+="-"; done
+		printf '[Monitorize VKMS] [%d/%d] [%s] %3d%%  %s\n' \
+			"$current" "$total" "$bar" "$pct" "$label"
+	fi
+}
+
 require_root() {
 	(( EUID == 0 )) || die "Please run: sudo ./install.sh"
 }
@@ -612,27 +632,43 @@ rollback_failed_install() {
 }
 
 print_reboot_notice() {
-	local yellow="" badge="" bold="" reset=""
+	local yellow="" badge="" bold="" cyan="" reset=""
 	if [[ -t 1 && "${TERM:-}" != dumb && -z "${NO_COLOR:-}" ]]; then
-		yellow=$'\033[1;33m'
+		yellow=$'\033[1;93m'
 		badge=$'\033[1;30;103m'
 		bold=$'\033[1m'
+		cyan=$'\033[1;96m'
 		reset=$'\033[0m'
 	fi
 	printf '\n'
-	printf '%s============================================================%s\n' "$yellow" "$reset"
-	printf '  %s  [!] PLEASE REBOOT TO APPLY CHANGES [!]  %s\n' "$badge" "$reset"
-	printf '\n'
-	printf '  %sReboot required:%s Monitorize VKMS will not be active until\n' "$bold" "$reset"
-	printf '  you restart your system.\n'
-	printf '  Run:  %ssudo reboot%s\n' "$yellow" "$reset"
-	printf '%s============================================================%s\n' "$yellow" "$reset"
+	printf '%s╔════════════════════════════════════════════════════════════════╗%s\n' "$yellow" "$reset"
+	printf '%s║%s                                                                %s║%s\n' "$yellow" "$reset" "$yellow" "$reset"
+	printf '%s║%s          %s  [!]  PLEASE REBOOT TO APPLY CHANGES  [!]  %s          %s║%s\n' "$yellow" "$reset" "$badge" "$reset" "$yellow" "$reset"
+	printf '%s║%s                        %sREBOOT REQUIRED%s                         %s║%s\n' "$yellow" "$reset" "$yellow" "$reset" "$yellow" "$reset"
+	printf '%s║%s                                                                %s║%s\n' "$yellow" "$reset" "$yellow" "$reset"
+	printf '%s║%s  %sMonitorize VKMS will NOT be active until you restart your%s     %s║%s\n' "$yellow" "$reset" "$bold" "$reset" "$yellow" "$reset"
+	printf '%s║%s  %ssystem so the monitorize_vkms kernel module loads cleanly.%s    %s║%s\n' "$yellow" "$reset" "$bold" "$reset" "$yellow" "$reset"
+	printf '%s║%s                                                                %s║%s\n' "$yellow" "$reset" "$yellow" "$reset"
+	printf '%s║%s  %sRun:%s  %ssudo reboot%s                                             %s║%s\n' "$yellow" "$reset" "$bold" "$reset" "$cyan" "$reset" "$yellow" "$reset"
+	printf '%s║%s                                                                %s║%s\n' "$yellow" "$reset" "$yellow" "$reset"
+	printf '%s╚════════════════════════════════════════════════════════════════╝%s\n\n' "$yellow" "$reset"
+}
+
+prompt_reboot_if_interactive() {
+	if ((MANAGED_UPDATE)); then
+		return 0
+	fi
+	if [[ ! -t 0 || ! -t 1 || "${TERM:-}" == dumb || "${MONITORIZE_VKMS_NO_REBOOT_PROMPT:-0}" == 1 ]]; then
+		return 0
+	fi
+	/usr/bin/python3 -I "${REPOSITORY_DIR}/monitorize_vkms/terminal_ui.py" prompt-reboot || true
 }
 
 main() {
 	require_root
 	validate_metadata
 	/usr/bin/python3 -I "${REPOSITORY_DIR}/monitorize_vkms/package_maintenance.py" pre-upgrade --target-version "$MODULE_PACKAGE_VERSION"
+	step_progress 1 7 "Checking distribution, prerequisites & Secure Boot"
 	detect_distro
 	check_prerequisites
 	acquire_global_lock
@@ -641,12 +677,14 @@ main() {
 	fi
 	check_secure_boot
 	trap 'rollback_failed_install $?' EXIT
+	step_progress 2 7 "Compiling compatibility preflight for ${KERNEL}"
 	prebuild_source
 	backup_install_targets
 	SYSTEM_MUTATION_STARTED=1
 	remove_legacy_versions
 	record_stock_module
 
+	step_progress 3 7 "Building and installing monitorize_vkms via DKMS"
 	if current_version_installed && source_matches_installed; then
 		log "${PACKAGE_NAME}/${MODULE_PACKAGE_VERSION} is already installed and matches source for ${KERNEL}; verifying it"
 	else
@@ -655,14 +693,18 @@ main() {
 	fi
 	# Retire legacy same-name releases before checking that distro vkms resolves
 	# back to its packaged path. A failure still rolls the new package back.
+	step_progress 4 7 "Verifying isolated kernel module & stock VKMS safety"
 	verify_installation
 	write_modprobe_configuration
+	step_progress 5 7 "Installing systemd services, CLI, helper & Polkit policy"
 	install_bootstrap_service
 	install_cli_and_tools
+	step_progress 6 7 "Installing automatic kernel-update hooks"
 	install_kernel_hooks
 	if ((MODULE_REPLACED)); then
 		/usr/bin/python3 -I -B "${REPOSITORY_DIR}/monitorize_vkms/verification.py" --record-reboot
 	fi
+	step_progress 7 7 "Enabling background kernel-build timer & finalizing"
 	for unit in monitorize-vkms-kernel-build.service monitorize-vkms-kernel-build.timer; do
 		install -D -o root -g root -m 0644 "${REPOSITORY_DIR}/systemd/${unit}" "/usr/lib/systemd/system/${unit}"
 	done
@@ -684,6 +726,7 @@ main() {
 	printf '  monitorize-vkms status\n'
 	printf '  monitorize-vkms remove\n'
 	print_reboot_notice
+	prompt_reboot_if_interactive
 }
 
 main "$@"

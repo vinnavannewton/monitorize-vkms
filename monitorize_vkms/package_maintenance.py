@@ -122,7 +122,7 @@ def main() -> int:
 
 def _post_install_running_kernel(version: str) -> None:
     """Detect running-kernel headers and build via DKMS without ever crashing the package manager."""
-    from monitorize_vkms import kernel_build
+    from monitorize_vkms import kernel_build, terminal_ui
     from monitorize_vkms.kernel_headers import format_missing_headers_notice, inspect_kernel_headers
 
     kernel = os.uname().release
@@ -145,8 +145,8 @@ def _post_install_running_kernel(version: str) -> None:
         print(format_missing_headers_notice(header_info), file=sys.stderr)
         return
 
-    print(f'[Monitorize VKMS] Found kernel headers for {kernel} ({header_info["headers_path"]}). '
-          'Building DKMS module...', file=sys.stderr)
+    print(f'[Monitorize VKMS] Found kernel headers for {kernel} ({header_info["headers_path"]}).',
+          file=sys.stderr, flush=True)
     try:
         fd = kernel_build.maintenance_lock(wait_seconds=5.0)
     except BlockingIOError:
@@ -159,7 +159,20 @@ def _post_install_running_kernel(version: str) -> None:
         return
 
     try:
-        result = kernel_build.prepare(kernel, timeout=180, replace_older=True, retry_failed=True) or {}
+        with terminal_ui.BuildProgress(
+            f'Building monitorize_vkms v{version} for kernel {kernel}',
+            stream=sys.stderr,
+        ) as progress:
+            result = kernel_build.prepare(kernel, timeout=180, replace_older=True, retry_failed=True) or {}
+            state = result.get('state', '')
+            built_now = bool(result.get('built_now'))
+            if state == 'prepared':
+                if built_now:
+                    progress.finish(f'Built and installed monitorize_vkms DKMS module for kernel {kernel}.', ok=True)
+                else:
+                    progress.finish(f'monitorize_vkms DKMS module is already installed for kernel {kernel}.', ok=True)
+            else:
+                progress.finish(f'DKMS preparation for {kernel} finished with state "{state}".', ok=False)
     except Exception as error:
         print(f'[Monitorize VKMS] DKMS build for {kernel} did not complete ({error}). '
               f'Package installation succeeded; retry with: {header_info["rebuild_command"]}',
@@ -173,13 +186,8 @@ def _post_install_running_kernel(version: str) -> None:
     built_now = bool(result.get('built_now'))
     if state == 'prepared':
         if built_now:
-            print(f'[Monitorize VKMS] Built and installed monitorize_vkms DKMS module for kernel {kernel}.',
-                  file=sys.stderr)
-            print('[Monitorize VKMS] Reboot your system to load the module and activate virtual displays.',
-                  file=sys.stderr)
-        else:
-            print(f'[Monitorize VKMS] monitorize_vkms DKMS module is already installed for kernel {kernel}.',
-                  file=sys.stderr)
+            # Never prompt on stdin inside a package-manager hook; show a high-visibility reboot banner.
+            terminal_ui.print_reboot_banner(sys.stderr, kernel=kernel)
     elif 'Secure Boot' in detail or 'enroll' in detail.lower():
         print(f'[Monitorize VKMS] Built DKMS module for {kernel}, but Secure Boot requires MOK enrollment:',
               file=sys.stderr)

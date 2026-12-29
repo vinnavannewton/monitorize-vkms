@@ -519,7 +519,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_rebuild(args: argparse.Namespace) -> int:
-    from monitorize_vkms import kernel_build
+    from monitorize_vkms import kernel_build, terminal_ui
     from monitorize_vkms.kernel_headers import format_missing_headers_notice, inspect_kernel_headers
 
     if os.geteuid() != 0:
@@ -543,32 +543,51 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
         targets = kernel_build.ordered_kernels() if args.all_kernels else [args.kernel or os.uname().release]
         results = []
         all_ok = True
-        any_built = False
+        built_kernels: list[str] = []
         for kernel in targets:
             kernel_build.validate_kernel_name(kernel)
             header_info = inspect_kernel_headers(kernel, version=__version__)
-            res = kernel_build.prepare(kernel, replace_older=True, retry_failed=True) or {}
+            if not args.json and header_info['headers_present']:
+                with terminal_ui.BuildProgress(
+                    f"Building monitorize_vkms v{__version__} for kernel {kernel}",
+                    stream=sys.stdout,
+                ) as progress:
+                    res = kernel_build.prepare(kernel, replace_older=True, retry_failed=True) or {}
+                    state = res.get("state", "")
+                    built_now = bool(res.get("built_now"))
+                    if state == "prepared":
+                        if built_now:
+                            progress.finish(f"Built and installed monitorize_vkms for kernel {kernel}.", ok=True)
+                        else:
+                            progress.finish(f"monitorize_vkms is already built and installed for kernel {kernel}.", ok=True)
+                    else:
+                        progress.finish(f"Kernel {kernel}: {state}", ok=False)
+            else:
+                res = kernel_build.prepare(kernel, replace_older=True, retry_failed=True) or {}
             results.append(res)
             state = res.get("state", "")
             built_now = bool(res.get("built_now"))
             if state != "prepared":
                 all_ok = False
             elif built_now:
-                any_built = True
+                built_kernels.append(kernel)
             if not args.json:
                 if state == "prepared":
-                    if built_now:
-                        print(f"[Monitorize VKMS] Built and installed monitorize_vkms for kernel {kernel}.")
-                    else:
-                        print(f"[Monitorize VKMS] monitorize_vkms is already built and installed for kernel {kernel}.")
+                    if not header_info['headers_present']:
+                        if built_now:
+                            print(f"[Monitorize VKMS] Built and installed monitorize_vkms for kernel {kernel}.")
+                        else:
+                            print(f"[Monitorize VKMS] monitorize_vkms is already built and installed for kernel {kernel}.")
                 elif state == "waiting_headers":
                     print(format_missing_headers_notice(header_info), file=sys.stderr)
                 else:
                     print(f"[Monitorize VKMS] Kernel {kernel}: {state} — {res.get('detail', '')}", file=sys.stderr)
         if args.json:
             return _json_out({"success": all_ok, "results": results}, exit_code=0 if all_ok else 1)
-        if all_ok and any_built:
-            print("[Monitorize VKMS] Reboot your system to load the newly built module.")
+        if all_ok and built_kernels:
+            banner_kernel = built_kernels[0] if len(built_kernels) == 1 else None
+            terminal_ui.print_reboot_banner(sys.stdout, kernel=banner_kernel)
+            terminal_ui.prompt_reboot()
         return 0 if all_ok else 1
     except (OSError, ValueError, RuntimeError) as exc:
         if args.json:
