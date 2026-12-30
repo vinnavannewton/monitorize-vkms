@@ -289,7 +289,11 @@ dkms_versions() {
 	while IFS= read -r line; do
 		[[ "$line" == "${PACKAGE_NAME}/"* ]] || continue
 		version="${line#"${PACKAGE_NAME}/"}"
-		printf '%s\n' "${version%%,*}"
+		version="${version%%[,:]*}"
+		version="${version#"${version%%[![:space:]]*}"}"
+		version="${version%"${version##*[![:space:]]}"}"
+		[[ -n "$version" ]] || continue
+		printf '%s\n' "$version"
 	done <<< "$status" | sort -u
 }
 

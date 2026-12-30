@@ -8,12 +8,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = (ROOT / "install.sh").read_text()
+UNINSTALL_SOURCE = (ROOT / "uninstall.sh").read_text()
 
 
-def function(name):
-    start = SOURCE.index(name + "() {")
-    end = SOURCE.index("\n}\n", start) + 3
-    return SOURCE[start:end]
+def function(name, source=SOURCE):
+    start = source.index(name + "() {")
+    end = source.index("\n}\n", start) + 3
+    return source[start:end]
 
 
 class InstallerRollbackTest(unittest.TestCase):
@@ -230,6 +231,34 @@ restore_install_targets
             self.assertIn("PLEASE REBOOT TO APPLY CHANGES", result.stdout)
             self.assertIn("sudo reboot", result.stdout)
             self.assertNotIn("\033[", result.stdout)
+
+    def test_dkms_versions_strips_colon_and_comma_delimiters_and_whitespace(self):
+        for label, source in (("install.sh", SOURCE), ("uninstall.sh", UNINSTALL_SOURCE)):
+            with self.subTest(script=label), TemporaryDirectory() as directory:
+                script = (
+                    "set -euo pipefail\n"
+                    + function("dkms_versions", source)
+                    + """
+PACKAGE_NAME=monitorize-vkms
+dkms() {
+  cat <<'EOF'
+monitorize-vkms/1.7: added
+monitorize-vkms/1.8 : broken
+monitorize-vkms/1.8, 6.12.0-arch1-1, x86_64: installed
+monitorize-vkms/0.9, 6.11.0, x86_64: built
+other-module/2.0: installed
+monitorize-vkms/ : broken
+EOF
+}
+dkms_versions
+"""
+                )
+                result = subprocess.run(
+                    ["bash", "-c", script, "test", directory],
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ["0.9", "1.7", "1.8"])
 
 
 if __name__ == "__main__":
