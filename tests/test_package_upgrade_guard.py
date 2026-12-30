@@ -143,3 +143,34 @@ class PackageUpgradeGuardTests(unittest.TestCase):
         arch = (ROOT / 'packaging/arch/monitorize-vkms.install').read_text()
         self.assertIn('/var/lib/monitorize-vkms/kernel-builds', arch)
         self.assertNotIn('/var/lib/monitorize-vkms/authorization', arch)
+
+    def test_install_and_uninstall_acquire_global_lock_before_maintenance_hooks(self):
+        install_main = (ROOT / 'install.sh').read_text().split('main() {', 1)[1]
+        self.assertLess(install_main.index('acquire_global_lock'), install_main.index(' pre-upgrade'))
+        uninstall_main = (ROOT / 'uninstall.sh').read_text().split('main() {', 1)[1]
+        self.assertEqual(uninstall_main.count(' pre-remove'), 1)
+        self.assertLess(uninstall_main.index('acquire_global_lock'), uninstall_main.index(' pre-remove'))
+
+    def test_post_install_upgrade_preserves_admin_disabled_timer_and_tolerates_containers(self):
+        import subprocess as sp
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ['systemctl', 'is-enabled']:
+                return sp.CompletedProcess(cmd, 1, 'disabled\n', '')
+            if cmd[:2] == ['systemctl', 'daemon-reload']:
+                return sp.CompletedProcess(cmd, 1, '', 'System has not been booted with systemd')
+            return sp.CompletedProcess(cmd, 0, '', '')
+
+        with patch('sys.argv', ['package_maintenance.py', 'post-install', '--upgrade']), \
+             patch.object(maintenance.os, 'geteuid', return_value=0), \
+             patch.object(maintenance, '_shadowed_source_files', return_value=[]), \
+             patch.object(maintenance, '_post_install_running_kernel'), \
+             patch.object(maintenance, '_try_restart_service_if_idle'), \
+             patch.object(maintenance.Path, 'is_dir', return_value=True), \
+             patch.object(maintenance.shutil, 'which', side_effect=lambda name: '/usr/bin/systemctl' if name == 'systemctl' else None), \
+             patch.object(maintenance.subprocess, 'run', side_effect=fake_run):
+            self.assertEqual(maintenance.main(), 0)
+        self.assertFalse(any(cmd[:2] == ['systemctl', 'enable'] for cmd in calls))
+        self.assertFalse(any(cmd[:2] == ['systemctl', 'start'] for cmd in calls))

@@ -1,6 +1,10 @@
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-    /usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install
+    if [ -n "${2:-}" ]; then
+        /usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install --upgrade
+    else
+        /usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install
+    fi
 fi
 #DEBHELPER#

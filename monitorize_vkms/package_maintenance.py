@@ -158,6 +158,7 @@ def main() -> int:
     parser.add_argument('action', choices=('pre-remove', 'pre-upgrade', 'post-install', 'post-remove'))
     parser.add_argument('--target-version')
     parser.add_argument('--purge', action='store_true')
+    parser.add_argument('--upgrade', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise PermissionError('Package maintenance requires root.')
@@ -208,13 +209,23 @@ def main() -> int:
         systemd_running = Path('/run/systemd/system').is_dir()
         if shutil.which('systemctl') is not None:
             if systemd_running:
-                subprocess.run(['systemctl', 'daemon-reload'], check=True)
-                subprocess.run(['systemctl', 'enable', '--now', 'monitorize-vkms-kernel-build.timer'], check=True)
+                subprocess.run(['systemctl', 'daemon-reload'], check=False)
+            if args.upgrade:
+                # Preserve administrator enable/disable choices on upgrade.
+                if systemd_running:
+                    enabled = subprocess.run(
+                        ['systemctl', 'is-enabled', '--quiet', 'monitorize-vkms-kernel-build.timer'],
+                        capture_output=True, text=True, check=False,
+                    )
+                    if enabled.returncode == 0:
+                        subprocess.run(['systemctl', 'start', 'monitorize-vkms-kernel-build.timer'], check=False)
             else:
-                subprocess.run(['systemctl', 'enable', 'monitorize-vkms-kernel-build.timer'], check=False)
-            # Bootstrap only affects the next boot. Do not start it against a live GPU.
-            subprocess.run(['systemctl', 'enable', 'monitorize-vkms-bootstrap.service'],
-                           check=systemd_running)
+                if systemd_running:
+                    subprocess.run(['systemctl', 'enable', '--now', 'monitorize-vkms-kernel-build.timer'], check=False)
+                else:
+                    subprocess.run(['systemctl', 'enable', 'monitorize-vkms-kernel-build.timer'], check=False)
+                # Bootstrap only affects the next boot. Do not start it against a live GPU.
+                subprocess.run(['systemctl', 'enable', 'monitorize-vkms-bootstrap.service'], check=False)
         if has_dkms:
             _post_install_running_kernel(__version__)
         _try_restart_service_if_idle()

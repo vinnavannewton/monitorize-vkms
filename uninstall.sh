@@ -216,7 +216,6 @@ verify_removal() {
 
 main() {
 	require_root
-	/usr/bin/python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/monitorize_vkms/package_maintenance.py" pre-remove
 	command -v find >/dev/null || die "find is required"
 	command -v depmod >/dev/null || die "depmod is required"
 	command -v modinfo >/dev/null || die "modinfo is required"

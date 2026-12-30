@@ -4,7 +4,7 @@ _maintenance() {
 pre_upgrade() { _maintenance pre-upgrade --target-version "$1"; }
 pre_remove() { _maintenance pre-remove; }
 post_install() { _maintenance post-install; }
-post_upgrade() { _maintenance post-install; }
+post_upgrade() { _maintenance post-install --upgrade; }
 post_remove() {
     if command -v dkms >/dev/null 2>&1 && [ -d "/var/lib/dkms/monitorize-vkms/${1%-*}" ]; then
         dkms remove -m monitorize-vkms -v "${1%-*}" --all || true

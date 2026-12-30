@@ -60,7 +60,11 @@ if [ "$1" = 0 ]; then
 fi
 
 %post
-/usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install
+if [ "${1:-1}" -gt 1 ]; then
+    /usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install --upgrade
+else
+    /usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install
+fi
 
 %postun
 if [ "$1" = 0 ]; then

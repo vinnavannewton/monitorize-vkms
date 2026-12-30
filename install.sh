@@ -674,11 +674,11 @@ prompt_reboot_if_interactive() {
 main() {
 	require_root
 	validate_metadata
-	/usr/bin/python3 -I "${REPOSITORY_DIR}/monitorize_vkms/package_maintenance.py" pre-upgrade --target-version "$MODULE_PACKAGE_VERSION"
 	step_progress 1 7 "Checking distribution, prerequisites & Secure Boot"
 	detect_distro
 	check_prerequisites
 	acquire_global_lock
+	/usr/bin/python3 -I "${REPOSITORY_DIR}/monitorize_vkms/package_maintenance.py" pre-upgrade --target-version "$MODULE_PACKAGE_VERSION"
 	if ((MANAGED_UPDATE)); then
 		/usr/bin/python3 -I -B "${REPOSITORY_DIR}/monitorize_vkms/managed_install.py" check-idle
 	fi
