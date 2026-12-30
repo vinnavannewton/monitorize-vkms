@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -307,6 +308,54 @@ def signing_check(module):
     )
 
 
+def _old_dkms_versions():
+    """Registered DKMS versions other than the one this package ships."""
+    try:
+        entries = sorted(DKMS_TREE.iterdir())
+    except OSError:
+        return []
+    return [entry for entry in entries
+            if entry.name != __version__ and not entry.is_symlink() and entry.is_dir()
+            and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}', entry.name)]
+
+
+def purge_dangling_dkms_versions():
+    """Drop DKMS metadata of old versions whose source was deleted by a package upgrade.
+
+    DEB upgrades delete /usr/src/monitorize-vkms-<old> before postinst; the
+    leftover <tree>/<old>/source symlink dangles, so `dkms install <new>` aborts
+    while uninstalling <old> (read_conf_or_die). Only metadata strictly inside
+    DKMS_TREE is removed; installed modules under /lib/modules are untouched, so
+    a working module survives until its replacement is installed.
+    """
+    removed = []
+    for entry in _old_dkms_versions():
+        if (entry / 'source' / 'dkms.conf').is_file():
+            continue
+        if not ((entry / 'source').is_symlink() or not (entry / 'source').exists()):
+            continue
+        try:
+            for link in entry.glob('kernel-*-*'):
+                if link.is_symlink() and not link.exists():
+                    link.unlink()
+            shutil.rmtree(entry)
+            removed.append(entry.name)
+        except OSError:
+            continue
+    return removed
+
+
+def remove_old_dkms_versions(kernel):
+    """Best effort: unregister superseded versions for `kernel` after the new one is installed."""
+    for entry in _old_dkms_versions():
+        if not (entry / 'source' / 'dkms.conf').is_file():
+            continue
+        try:
+            run('dkms', 'remove', '-m', 'monitorize-vkms', '-v', entry.name, '-k', kernel, timeout=60)
+        except (RuntimeError, OSError):
+            pass
+
+
 def _version_installed_in_dkms(kernel, version):
     try:
         status = run('dkms', 'status', '-m', 'monitorize-vkms', '-v', version, '-k', kernel, timeout=10)
@@ -394,7 +443,9 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
             ]
             if replace_older and module:
                 install_args.append('--force')
+            purge_dangling_dkms_versions()
             run(*install_args, timeout=timeout)
+            remove_old_dkms_versions(kernel)
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
             built_now = True
         if progress is not None:

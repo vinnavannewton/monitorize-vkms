@@ -343,3 +343,80 @@ class KernelBuildTests(unittest.TestCase):
                 worker.prepare('6.18.5', timeout=600)
                 build_calls = [item for item in calls if item[0] == ('dkms', 'build')]
                 self.assertEqual(build_calls, [(('dkms', 'build'), 120), (('dkms', 'build'), 600)])
+
+
+class DanglingDkmsUpgradeTests(unittest.TestCase):
+    """1.7 -> 1.8 native upgrade: the old /usr/src tree is gone before postinst."""
+
+    def _tree(self, root, old='1.7'):
+        tree = root / 'dkms'
+        old_dir = tree / old
+        (old_dir / 'k1' / 'x86_64' / 'module').mkdir(parents=True)
+        (old_dir / 'source').symlink_to(root / 'usr-src-gone')  # dangling
+        (old_dir / 'kernel-k1-x86_64').symlink_to(old_dir / 'k1' / 'x86_64')
+        (old_dir / 'kernel-k0-x86_64').symlink_to(old_dir / 'k0' / 'x86_64')  # dangling
+        return tree, old_dir
+
+    def test_purge_removes_only_dangling_old_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree, old_dir = self._tree(root)
+            current = tree / worker.__version__
+            current.mkdir()
+            (current / 'marker').touch()
+            live = tree / '1.6'
+            (root / 'src16').mkdir()
+            (root / 'src16' / 'dkms.conf').touch()
+            live.mkdir()
+            (live / 'source').symlink_to(root / 'src16')
+            outside = root / 'outside'
+            outside.mkdir()
+            (outside / 'keep').touch()
+            with patch.object(worker, 'DKMS_TREE', tree):
+                self.assertEqual(worker.purge_dangling_dkms_versions(), ['1.7'])
+            self.assertFalse(old_dir.exists())
+            self.assertTrue((current / 'marker').exists())
+            self.assertTrue(live.exists())
+            self.assertTrue((outside / 'keep').exists())
+
+    def test_prepare_purges_dangling_before_install_and_removes_live_old_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _make_complete_headers(root, 'future')
+            tree, old_dir = self._tree(root)
+            (root / 'src16').mkdir()
+            (root / 'src16' / 'dkms.conf').touch()
+            live = tree / '1.6'
+            live.mkdir()
+            (live / 'source').symlink_to(root / 'src16')
+            built = tree / worker.__version__ / 'future/x86_64/module/monitorize_vkms.ko'
+            built.parent.mkdir(parents=True)
+            built.touch()
+            events = []
+
+            def command(*args, **kwargs):
+                if args[:3] == ('modinfo', '-k', 'future'):
+                    if ('dkms', 'install') not in events:
+                        raise RuntimeError('not found')
+                    return '/lib/modules/future/updates/dkms/monitorize_vkms.ko'
+                if args[:2] == ('dkms', 'install'):
+                    events.append(('dkms', 'install'))
+                    self.assertFalse(old_dir.exists(), 'dangling old metadata must be gone before install')
+                    return ''
+                if args[:2] == ('dkms', 'remove'):
+                    events.append(args)
+                    return ''
+                if args[:2] == ('modinfo', '-F'):
+                    return 'future SMP'
+                return ''
+
+            with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), \
+                 patch.object(worker, 'DKMS_TREE', tree), patch.object(worker, 'fingerprint', return_value='h'), \
+                 patch.object(worker, 'signing_check'), patch.object(worker, 'save') as save, \
+                 patch.object(worker, 'run', side_effect=command):
+                worker.prepare('future', replace_older=True)
+            self.assertEqual(save.call_args.args[1]['state'], 'prepared')
+            removes = [event for event in events if event[:2] == ('dkms', 'remove')]
+            self.assertEqual(len(removes), 1)
+            self.assertIn('1.6', removes[0])
+            self.assertIn('future', removes[0])
