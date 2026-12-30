@@ -7,6 +7,7 @@ ConditionPathExists=/sys/kernel/config
 
 [Service]
 Type=oneshot
+TimeoutStartSec=90s
 ExecStart=/usr/libexec/monitorize-vkms/monitorize-vkms-bootstrap
 RemainAfterExit=yes
 

@@ -83,6 +83,9 @@ class VerificationTests(unittest.TestCase):
         self.write('/proc/sys/kernel/random/boot_id', 'current-boot')
         marker = self.write('/var/lib/monitorize-vkms/reboot-required.json', json.dumps({'boot_id': 'current-boot'}))
         self.assertEqual(verify(root=self.root, kernel='test-kernel', run=self.probe)['state'], 'restart_required')
+        for invalid in ('{', 'null', '[]'):
+            marker.write_text(invalid)
+            self.assertEqual(verify(root=self.root, kernel='test-kernel', run=self.probe)['state'], 'working')
         marker.write_text(json.dumps({'boot_id': 'previous-boot'}))
         self.assertEqual(verify(root=self.root, kernel='test-kernel', run=self.probe)['state'], 'working')
 
@@ -96,6 +99,8 @@ class VerificationTests(unittest.TestCase):
 
     def test_inconsistent_helper_is_unhealthy(self):
         self.healthy()
+        self.write('/proc/sys/kernel/random/boot_id', 'current-boot')
+        self.write('/var/lib/monitorize-vkms/reboot-required.json', json.dumps({'boot_id': 'current-boot'}))
         self.write('/usr/lib/monitorize-vkms/monitorize_vkms/helper.py', 'different revision')
         self.assertEqual(verify(root=self.root, kernel='test-kernel', run=self.probe)['state'], 'needs_attention')
 

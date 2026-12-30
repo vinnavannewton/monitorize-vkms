@@ -177,8 +177,9 @@ def _state_signature(record):
 
 
 def save(kernel, value):
-    STATE.mkdir(parents=True, exist_ok=True)
+    STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
     trusted_directory(STATE)
+    STATE.chmod(0o755)
     target = STATE / (kernel + '.json')
     if target.exists() and not target.is_symlink():
         try:
@@ -221,6 +222,28 @@ def prune_kernel(kernel):
         return
     trusted_directory(STATE)
     (STATE / (kernel + '.json')).unlink(missing_ok=True)
+
+
+def prune_removed_kernels():
+    """Remove stale STATE/*.json records for kernels no longer present under MODULES."""
+    if not STATE.is_dir():
+        return []
+    trusted_directory(STATE)
+    pruned = []
+    for record in sorted(STATE.glob('*.json')):
+        kernel = record.stem
+        if not KERNEL_RE.fullmatch(kernel):
+            continue
+        present = (MODULES / kernel).is_dir() or (
+            MODULES == Path('/lib/modules') and (Path('/usr/lib/modules') / kernel).is_dir()
+        )
+        if not present:
+            try:
+                record.unlink(missing_ok=True)
+                pruned.append(kernel)
+            except OSError:
+                continue
+    return pruned
 
 
 def _version_sort_key(name):
@@ -355,7 +378,7 @@ def _version_installed_in_dkms(kernel, version):
     return bool(re.search(r'[:,]\s*(?:installed|weak-installed)(?:$|,)', status, re.M))
 
 
-def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_failed=False):
+def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_failed=False, force=False):
     validate_kernel_name(kernel)
     headers = MODULES / kernel / 'build'
     if MODULES == Path('/lib/modules') and not headers.exists():
@@ -389,7 +412,7 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
             old = json.loads((STATE / (kernel + '.json')).read_text())
         except (OSError, ValueError):
             old = {}
-        if not retry_failed and old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
+        if not force and not retry_failed and old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
             value.update(state='build_failed', detail=old.get('detail', 'Build failed'))
             return {**value, 'built_now': False}
         if progress is not None:
@@ -400,15 +423,20 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
         except RuntimeError:
             module = ''
-        need_build = not module or (replace_older and not _version_installed_in_dkms(kernel, __version__))
+        need_build = force or not module or (replace_older and not _version_installed_in_dkms(kernel, __version__))
         if need_build:
             value['state'] = 'building'
             save(kernel, value)
             if progress is not None:
                 progress.step(35, f'Compiling monitorize_vkms v{__version__} via DKMS')
             try:
-                run('dkms', 'build', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
-                    '--directive', 'parallel_jobs=2', timeout=timeout)
+                build_args = [
+                    'dkms', 'build', '-m', 'monitorize-vkms', '-v', __version__, '-k', kernel,
+                    '--directive', 'parallel_jobs=2',
+                ]
+                if force:
+                    build_args.append('--force')
+                run(*build_args, timeout=timeout)
             except RuntimeError as error:
                 if not str(error).startswith('Command timed out:'):
                     value['state'] = 'build_failed'
@@ -432,7 +460,7 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
                 '--directive', 'modprobe_on_install=',
                 '--directive', 'post_transaction=',
             ]
-            if replace_older and module:
+            if (replace_older or force) and module:
                 install_args.append('--force')
             purge_dangling_dkms_versions()
             run(*install_args, timeout=timeout)
@@ -498,6 +526,7 @@ def main(argv=None):
             if (MODULES / args.kernel).is_dir():
                 prepare(args.kernel, timeout=args.timeout)
             return 0
+        prune_removed_kernels()
         for kernel in ordered_kernels():
             prepare(kernel, timeout=args.timeout)
         return 0

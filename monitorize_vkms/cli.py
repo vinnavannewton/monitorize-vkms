@@ -574,7 +574,10 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
                     f"Building monitorize_vkms v{__version__} for kernel {kernel}",
                     stream=sys.stdout,
                 ) as progress:
-                    res = kernel_build.prepare(kernel, replace_older=True, retry_failed=True) or {}
+                    res = kernel_build.prepare(
+                        kernel, replace_older=True, retry_failed=True,
+                        force=bool(getattr(args, "force", False)),
+                    ) or {}
                     state = res.get("state", "")
                     built_now = bool(res.get("built_now"))
                     if state == "prepared":
@@ -585,7 +588,10 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
                     else:
                         progress.finish(f"Kernel {kernel}: {state}", ok=False)
             else:
-                res = kernel_build.prepare(kernel, replace_older=True, retry_failed=True) or {}
+                res = kernel_build.prepare(
+                    kernel, replace_older=True, retry_failed=True,
+                    force=bool(getattr(args, "force", False)),
+                ) or {}
             results.append(res)
             state = res.get("state", "")
             built_now = bool(res.get("built_now"))
@@ -710,6 +716,7 @@ def main(args: list[str] | None = None) -> int:
     )
     p_rebuild.add_argument("--kernel", metavar="RELEASE", help="Target kernel release (default: running kernel)")
     p_rebuild.add_argument("--all", action="store_true", dest="all_kernels", help="Build for all installed kernels")
+    p_rebuild.add_argument("--force", action="store_true", help="Force DKMS rebuild and re-sign even if current version is installed")
     p_rebuild.add_argument("--json", action="store_true", help="Output result as machine-readable JSON")
 
     # doctor

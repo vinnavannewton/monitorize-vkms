@@ -135,7 +135,7 @@ log() { return 0; }
 die() { exit 99; }
 install_dkms
 [[ "$NEW_PACKAGE_ADDED" == 0 && "$TARGET_KERNEL_ATTEMPTED" == 1 ]]
-[[ "$(cat "$CALLS")" == $'build -m monitorize-vkms -v 0.2.4 -k test-kernel\ninstall -m monitorize-vkms -v 0.2.4 -k test-kernel' ]]
+[[ "$(cat "$CALLS")" == $'build -m monitorize-vkms -v 0.2.4 -k test-kernel\ninstall -m monitorize-vkms -v 0.2.4 -k test-kernel --directive modprobe_on_install= --directive post_transaction=' ]]
 ''')
 
     def test_same_version_reuse_compares_build_inputs_and_extra_sources(self):

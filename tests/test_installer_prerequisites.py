@@ -19,13 +19,16 @@ def function(name):
 
 
 class InstallerPrerequisitesTest(unittest.TestCase):
-    def run_check(self, *, absent=(), headers=True, efi=False, distro="arch", kernel_config=""):
+    def run_check(self, *, absent=(), headers=True, generated=True, efi=False, distro="arch", kernel_config=""):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             build = root / "build"
             build.mkdir()
             if headers:
                 (build / "Makefile").touch()
+            if headers and generated:
+                (build / "include/generated").mkdir(parents=True)
+                (build / "include/generated/utsrelease.h").touch()
             if kernel_config:
                 (build / "include/config").mkdir(parents=True)
                 (build / "include/config/auto.conf").write_text(kernel_config, encoding="utf-8")
@@ -80,6 +83,10 @@ class InstallerPrerequisitesTest(unittest.TestCase):
         result = self.run_check(efi=True, absent=("mokutil",))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("mokutil (required on EFI systems)", result.stderr)
+
+    def test_makefile_alone_does_not_prove_headers_ready(self):
+        self.assertNotEqual(self.run_check(generated=False).returncode, 0)
+        self.assertEqual(self.run_check(generated=False, kernel_config="CONFIG_MODULES=y").returncode, 0)
 
     def test_non_efi_does_not_require_mokutil(self):
         self.assertEqual(self.run_check(absent=("mokutil",)).returncode, 0)

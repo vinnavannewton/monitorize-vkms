@@ -112,8 +112,11 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
         record = path(REBOOT_RECORD)
         reboot = False
         if record.is_file():
-            value = json.loads(record.read_text())
-            reboot = value.get('boot_id') == path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            try:
+                value = json.loads(record.read_text())
+                reboot = isinstance(value, dict) and value.get('boot_id') == path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            except (OSError, ValueError):
+                reboot = False
         kernel_builds = []
         for record_path in path('/var/lib/monitorize-vkms/kernel-builds').glob('*.json'):
             try:
@@ -124,7 +127,7 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
             except (OSError, ValueError):
                 continue
         passed = all(item['status'] == 'PASS' for item in checks)
-        state = 'restart_required' if reboot else 'working' if passed else 'needs_attention'
+        state = 'restart_required' if reboot and passed else 'working' if passed else 'needs_attention'
         message = {'restart_required': 'System restart required', 'working': 'Verified — working',
                    'needs_attention': 'Needs attention'}[state]
         install_method = 'source' if path('/usr/lib/monitorize-vkms/source-checkout').is_file() else 'package'

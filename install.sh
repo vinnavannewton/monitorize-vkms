@@ -188,6 +188,9 @@ check_prerequisites() {
 		missing+=("mokutil (required on EFI systems)")
 	fi
 	[[ -f "${KERNEL_BUILD_DIR}/Makefile" ]] || missing+=("${KERNEL_BUILD_DIR}/Makefile")
+	if [[ ! -f "${KERNEL_BUILD_DIR}/include/generated/utsrelease.h" && ! -f "${KERNEL_BUILD_DIR}/include/config/auto.conf" ]]; then
+		missing+=("generated kernel headers (utsrelease.h or auto.conf)")
+	fi
 
 	if ((${#missing[@]})); then
 		printf '[Monitorize VKMS] Missing prerequisites: %s\n' "${missing[*]}" >&2
@@ -366,7 +369,7 @@ install_dkms() {
 	log "Building ${MODULE_NAME} for ${KERNEL}"
 	dkms build -m "$PACKAGE_NAME" -v "$MODULE_PACKAGE_VERSION" -k "$KERNEL"
 	log "Installing ${MODULE_NAME} for ${KERNEL}"
-	dkms install -m "$PACKAGE_NAME" -v "$MODULE_PACKAGE_VERSION" -k "$KERNEL"
+	dkms install -m "$PACKAGE_NAME" -v "$MODULE_PACKAGE_VERSION" -k "$KERNEL" --directive modprobe_on_install= --directive post_transaction=
 	depmod -a "$KERNEL"
 }
 

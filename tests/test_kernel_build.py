@@ -49,6 +49,38 @@ class KernelBuildTests(unittest.TestCase):
                 worker.prepare('future')
                 self.assertEqual(save.call_args.args[1]['state'], 'prepared')
 
+    def test_force_rebuilds_an_installed_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _make_complete_headers(root, 'future')
+            artifact = root / worker.__version__ / 'future/x86_64/module/monitorize_vkms.ko'
+            artifact.parent.mkdir(parents=True)
+            artifact.touch()
+
+            def command(*args, **kwargs):
+                if args[:2] == ('modinfo', '-k'):
+                    return '/lib/modules/future/updates/monitorize_vkms.ko'
+                return 'future SMP'
+
+            with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), \
+                 patch.object(worker, 'DKMS_TREE', root), patch.object(worker, 'fingerprint', return_value='hash'), \
+                 patch.object(worker, 'signing_check'), patch.object(worker, 'save'), \
+                 patch.object(worker, 'purge_dangling_dkms_versions'), patch.object(worker, 'remove_old_dkms_versions'), \
+                 patch.object(worker, 'run', side_effect=command) as run:
+                self.assertTrue(worker.prepare('future', force=True)['built_now'])
+                self.assertEqual([call.args[1] for call in run.call_args_list if '--force' in call.args], ['build', 'install'])
+
+    def test_prune_only_removed_kernel_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'live').mkdir()
+            for name in ('live.json', 'gone.json', '.invalid.json', 'notes'):
+                (root / name).touch()
+            with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), patch.object(worker, 'trusted_directory'):
+                self.assertEqual(worker.prune_removed_kernels(), ['gone'])
+                self.assertEqual(worker.prune_removed_kernels(), [])
+            self.assertEqual(sorted(item.name for item in root.iterdir()), ['.invalid.json', 'live', 'live.json', 'notes'])
+
     def test_compile_failure_never_installs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
