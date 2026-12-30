@@ -330,12 +330,13 @@ def signing_check(module):
 def _old_dkms_versions():
     """Registered DKMS versions other than the one this package ships."""
     try:
+        trusted_directory(DKMS_TREE)
         entries = sorted(DKMS_TREE.iterdir())
-    except OSError:
+    except FileNotFoundError:
         return []
     return [entry for entry in entries
             if entry.name != __version__ and not entry.is_symlink() and entry.is_dir()
-            and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}', entry.name)]
+            and re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}', entry.name)]
 
 
 def purge_dangling_dkms_versions():
@@ -349,18 +350,24 @@ def purge_dangling_dkms_versions():
     """
     removed = []
     for entry in _old_dkms_versions():
-        if (entry / 'source' / 'dkms.conf').is_file():
-            continue
-        if not ((entry / 'source').is_symlink() or not (entry / 'source').exists()):
-            continue
         try:
-            for link in entry.glob('kernel-*-*'):
-                if link.is_symlink() and not link.exists():
-                    link.unlink()
-            shutil.rmtree(entry)
-            removed.append(entry.name)
-        except OSError:
+            (entry / 'source' / 'dkms.conf').stat()
             continue
+        except FileNotFoundError:
+            if (entry / 'source').exists() and not (entry / 'source').is_symlink():
+                continue
+        # DKMS keeps kernel slots alongside the version directories.
+        # Match the literal version prefix without following foreign links.
+        for link in DKMS_TREE.glob('kernel-*-*'):
+            if not link.is_symlink():
+                continue
+            target = link.readlink()
+            if not target.is_absolute():
+                target = DKMS_TREE / target
+            if target.is_relative_to(entry) and '..' not in target.parts:
+                link.unlink()
+        shutil.rmtree(entry)
+        removed.append(entry.name)
     return removed
 
 

@@ -180,7 +180,7 @@ class KernelBuildTests(unittest.TestCase):
                     return ''
 
                 with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), \
-                     patch.object(worker, 'DKMS_TREE', dkms_tree), \
+                     patch.object(worker, 'trusted_directory'), patch.object(worker, 'DKMS_TREE', dkms_tree), \
                      patch.object(worker, 'fingerprint', return_value='hash'), \
                      patch.object(worker, 'signing_check'), \
                      patch.object(worker, 'save') as save, \
@@ -493,12 +493,29 @@ class DanglingDkmsUpgradeTests(unittest.TestCase):
             outside = root / 'outside'
             outside.mkdir()
             (outside / 'keep').touch()
-            with patch.object(worker, 'DKMS_TREE', tree):
+            with patch.object(worker, 'DKMS_TREE', tree), patch.object(worker, 'trusted_directory'):
                 self.assertEqual(worker.purge_dangling_dkms_versions(), ['1.7'])
             self.assertFalse(old_dir.exists())
             self.assertTrue((current / 'marker').exists())
             self.assertTrue(live.exists())
             self.assertTrue((outside / 'keep').exists())
+
+    def test_upgrade_only_unlinks_slots_pointing_into_retired_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree, old = self._tree(Path(directory))
+            (tree / 'backup').mkdir()
+            relative = tree / 'kernel-k1-x86_64'
+            absolute = tree / 'kernel-k2-x86_64'
+            relative.symlink_to('1.7/k1/x86_64')
+            absolute.symlink_to(old / 'k2' / 'x86_64')
+            foreign = tree / 'kernel-k3-x86_64'
+            foreign.symlink_to('backup/k3/x86_64')
+            with patch.object(worker, 'DKMS_TREE', tree), patch.object(worker, 'trusted_directory'):
+                worker.purge_dangling_dkms_versions()
+            self.assertFalse(relative.is_symlink())
+            self.assertFalse(absolute.is_symlink())
+            self.assertTrue(foreign.is_symlink())
+            self.assertTrue((tree / 'backup').is_dir())
 
     def test_prepare_purges_dangling_before_install_and_removes_live_old_versions(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -534,7 +551,7 @@ class DanglingDkmsUpgradeTests(unittest.TestCase):
                 return ''
 
             with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), \
-                 patch.object(worker, 'DKMS_TREE', tree), patch.object(worker, 'fingerprint', return_value='h'), \
+                 patch.object(worker, 'trusted_directory'), patch.object(worker, 'DKMS_TREE', tree), patch.object(worker, 'fingerprint', return_value='h'), \
                  patch.object(worker, 'signing_check'), patch.object(worker, 'save') as save, \
                  patch.object(worker, 'run', side_effect=command):
                 worker.prepare('future', replace_older=True)
