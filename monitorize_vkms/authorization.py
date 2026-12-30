@@ -26,15 +26,32 @@ def identity(uid):
                 home_inode=home.st_ino)
 
 
+def _validate_state_dir(path, *, mask=0o022, label='Insecure VKMS state directory.'):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != OWNER_UID or info.st_mode & mask:
+        raise PermissionError(label)
+
+
 def _directory(create=False):
-    parent = DIRECTORY.parent.lstat()
-    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != OWNER_UID or parent.st_mode & 0o022:
-        raise PermissionError('Insecure VKMS state directory.')
+    parent_path = DIRECTORY.parent
+    if create and not os.path.lexists(parent_path):
+        missing = []
+        cursor = parent_path
+        while not os.path.lexists(cursor):
+            missing.append(cursor)
+            if cursor == cursor.parent:
+                raise FileNotFoundError(str(parent_path))
+            cursor = cursor.parent
+        _validate_state_dir(cursor)
+        if OWNER_UID == 0:
+            for ancestor in cursor.parents:
+                _validate_state_dir(ancestor)
+        for target in reversed(missing):
+            target.mkdir(mode=0o755, exist_ok=True)
+    _validate_state_dir(parent_path)
     if create:
-        DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = DIRECTORY.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != OWNER_UID or info.st_mode & 0o077:
-        raise PermissionError('Insecure VKMS authorization directory.')
+        DIRECTORY.mkdir(mode=0o700, exist_ok=True)
+    _validate_state_dir(DIRECTORY, mask=0o077, label='Insecure VKMS authorization directory.')
 
 
 def read(uid):

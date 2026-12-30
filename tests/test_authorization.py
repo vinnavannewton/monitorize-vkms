@@ -137,3 +137,22 @@ class AuthorizationTest(unittest.TestCase):
             polkit.assert_called_once()
             with self.assertRaises(auth.StaleAuthorizationError):
                 dbus_service._request(':1.1',1000,'create',['create'],False)
+
+    def test_fresh_install_creates_missing_parent_and_0700_authorization_dir(self):
+        nested = Path(self.temp.name) / 'monitorize-vkms' / 'authorization'
+        with patch.object(auth, 'DIRECTORY', nested):
+            self.assertFalse(nested.parent.exists())
+            self.assertFalse(auth.state(1000)['unattended_enabled'])
+            res = auth.set_enabled(1000, True)
+            self.assertTrue(res['unattended_enabled'])
+            self.assertEqual(nested.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((nested / '1000.json').stat().st_mode & 0o777, 0o600)
+
+    def test_symlink_parent_is_rejected_on_create(self):
+        target = Path(self.temp.name) / 'real-dir'
+        target.mkdir(mode=0o755)
+        link = Path(self.temp.name) / 'linked-state'
+        link.symlink_to(target)
+        with patch.object(auth, 'DIRECTORY', link / 'authorization'):
+            with self.assertRaises(PermissionError):
+                auth.set_enabled(1000, True)
