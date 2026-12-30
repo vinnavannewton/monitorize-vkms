@@ -154,8 +154,27 @@ class AuthorizationTest(unittest.TestCase):
             with self.assertRaises(auth.StaleAuthorizationError):
                 dbus_service._request(':1.1',1000,'create',['create'],False)
 
+    def _root_safe_temp_parent(self):
+        """Return a temp parent whose ancestors satisfy root ownership/mode checks."""
+        if os.getuid() != 0:
+            return Path(self.temp.name)
+        for candidate in (Path(self.temp.name), Path.cwd(), Path('/run'), Path('/var/lib')):
+            if not candidate.is_dir():
+                continue
+            try:
+                auth._validate_state_dir(candidate)
+                for ancestor in candidate.parents:
+                    auth._validate_state_dir(ancestor)
+            except (PermissionError, OSError):
+                continue
+            safe_dir = tempfile.TemporaryDirectory(dir=candidate)
+            self.addCleanup(safe_dir.cleanup)
+            return Path(safe_dir.name)
+        self.skipTest('No root-owned non-world-writable parent directory available')
+
     def test_fresh_install_creates_missing_parent_and_0700_authorization_dir(self):
-        nested = Path(self.temp.name) / 'monitorize-vkms' / 'authorization'
+        base = self._root_safe_temp_parent()
+        nested = base / 'monitorize-vkms' / 'authorization'
         with patch.object(auth, 'DIRECTORY', nested):
             self.assertFalse(nested.parent.exists())
             self.assertFalse(auth.state(1000)['unattended_enabled'])
