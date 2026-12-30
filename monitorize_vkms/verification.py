@@ -41,7 +41,8 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
         installed = installed or code == 0
         if not installed:
             return dict(schema_version=1, installed=False, version='', state='not_installed',
-                        message='Monitorize VKMS not installed', checks=[], reboot_required=False)
+                        message='Monitorize VKMS not installed', checks=[], reboot_required=False,
+                        install_method='')
         version_file = path('/usr/lib/monitorize-vkms/VERSION')
         version = version_file.read_text().strip() if version_file.is_file() else ''
         header_info = inspect_kernel_headers(kernel, root=root, version=version or None)
@@ -126,9 +127,11 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
         state = 'restart_required' if reboot else 'working' if passed else 'needs_attention'
         message = {'restart_required': 'System restart required', 'working': 'Verified — working',
                    'needs_attention': 'Needs attention'}[state]
+        install_method = 'source' if path('/usr/lib/monitorize-vkms/source-checkout').is_file() else 'package'
         header_warning = '' if (module_installed or header_info['headers_present']) else str(header_info['message'])
         return dict(schema_version=1, installed=True, version=version, state=state,
                     message=message, checks=checks, reboot_required=reboot,
+                    install_method=install_method,
                     kernel_builds=kernel_builds, kernel_headers=header_info,
                     header_warning=header_warning)
     except (OSError, ValueError, subprocess.SubprocessError) as error:

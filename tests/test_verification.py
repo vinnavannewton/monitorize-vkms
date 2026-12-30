@@ -141,3 +141,11 @@ class VerificationTests(unittest.TestCase):
         sb_bad = [c for c in res_bad['checks'] if c['name'] == 'Secure Boot MOK trust'][0]
         self.assertEqual(sb_bad['status'], 'FAIL')
         self.assertIn('unsigned', sb_bad['detail'])
+
+    def test_verify_reports_source_vs_package_install_method(self):
+        self.healthy('/usr/lib/systemd/system/')
+        pkg = verify(root=self.root, kernel='test-kernel', run=self.probe)
+        self.assertEqual(pkg['install_method'], 'package')
+        self.write('/usr/lib/monitorize-vkms/source-checkout', '/home/user/monitorize-vkms\n')
+        src = verify(root=self.root, kernel='test-kernel', run=self.probe)
+        self.assertEqual(src['install_method'], 'source')
