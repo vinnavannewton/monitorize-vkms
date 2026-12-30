@@ -94,3 +94,20 @@ class WlrDependencyDeliveryTests(unittest.TestCase):
         timer=(ROOT/'systemd/monitorize-vkms-kernel-build.timer').read_text()
         self.assertIn('OnBootSec=2min', timer)
         self.assertIn('OnCalendar=hourly', timer)
+
+    def test_native_runtime_packages_require_mokutil_and_openssl(self):
+        arch = (ROOT / 'packaging/arch/PKGBUILD').read_text().split('makedepends=', 1)[0]
+        depends = arch.split('depends=', 1)[1]
+        for tool in ('mokutil', 'openssl'):
+            self.assertIn(f"'{tool}'", depends)
+        control = (ROOT / 'packaging/deb/debian/control').read_text().split('\nDepends:', 1)[1]
+        dep_line = control.split('\n\n', 1)[0]
+        for tool in ('mokutil', 'openssl'):
+            self.assertRegex(dep_line, rf'\b{tool}\b')
+        rpm = (ROOT / 'packaging/rpm/monitorize-vkms.spec').read_text()
+        requires_lines = [line for line in rpm.splitlines() if line.startswith('Requires:')]
+        self.assertGreaterEqual(len(requires_lines), 2)
+        for line in requires_lines:
+            if 'dkms' in line:
+                self.assertRegex(line, r'\bmokutil\b')
+                self.assertRegex(line, r'\bopenssl\b')

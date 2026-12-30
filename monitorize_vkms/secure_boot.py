@@ -8,6 +8,57 @@ import sys
 
 CERTIFICATES = ('/var/lib/dkms/mok.pub', '/var/lib/shim-signed/mok/MOK.der',
                 '/etc/dkms/mok.pub')
+SECURE_BOOT_EFIVAR = Path(
+    '/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c'
+)
+
+
+def read_secure_boot_efivar(efivar=None):
+    """Read the UEFI SecureBoot efivar (4-byte attributes + 1-byte flag)."""
+    target = SECURE_BOOT_EFIVAR if efivar is None else efivar
+    try:
+        data = Path(target).read_bytes()
+    except OSError:
+        return None
+    if len(data) < 5:
+        return None
+    if data[4] == 1:
+        return 'enabled'
+    if data[4] == 0:
+        return 'disabled'
+    return None
+
+
+def detect_secure_boot_state(*, efi_dir=Path('/sys/firmware/efi'),
+                             efivar=None, run_command=None):
+    """Return (state, mokutil_missing) where state is disabled|enabled|indeterminate."""
+    if not efi_dir.exists():
+        return 'disabled', False
+    mokutil_missing = False
+    try:
+        if run_command is not None:
+            output = run_command('mokutil', '--sb-state', timeout=10)
+        else:
+            result = subprocess.run(
+                ['mokutil', '--sb-state'],
+                capture_output=True, text=True, timeout=10,
+                env={**os.environ, 'LC_ALL': 'C', 'LANG': 'C'},
+            )
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout).strip())
+            output = result.stdout
+        if 'SecureBoot disabled' in output:
+            return 'disabled', False
+        if 'SecureBoot enabled' in output:
+            return 'enabled', False
+    except FileNotFoundError:
+        mokutil_missing = True
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        pass
+    efivar_state = read_secure_boot_efivar(efivar)
+    if efivar_state in ('enabled', 'disabled'):
+        return efivar_state, mokutil_missing
+    return 'indeterminate', mokutil_missing
 
 
 def check_enrollment(certificate, *, execute=subprocess.run):

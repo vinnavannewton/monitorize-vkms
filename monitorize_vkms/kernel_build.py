@@ -19,7 +19,11 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from monitorize_vkms import __version__
 from monitorize_vkms.kernel_headers import inspect_kernel_headers
-from monitorize_vkms.secure_boot import check_enrollment, issuer_signer
+from monitorize_vkms.secure_boot import (
+    check_enrollment,
+    detect_secure_boot_state,
+    issuer_signer,
+)
 from monitorize_vkms.terminal_ui import get_active_progress
 
 STATE = Path('/var/lib/monitorize-vkms/kernel-builds')
@@ -265,13 +269,28 @@ def fingerprint(headers):
 
 
 def signing_check(module):
-    if not Path('/sys/firmware/efi').exists():
+    state, mokutil_missing = detect_secure_boot_state(
+        efi_dir=Path('/sys/firmware/efi'),
+        run_command=run,
+    )
+    if state == 'disabled':
         return
-    state = run('mokutil', '--sb-state', timeout=10)
-    if 'SecureBoot disabled' in state:
-        return
-    if 'SecureBoot enabled' not in state:
+    if state != 'enabled':
+        if mokutil_missing:
+            raise RuntimeError(
+                'Cannot determine Secure Boot trust state: required tool "mokutil" is missing; '
+                'install mokutil and retry.'
+            )
         raise RuntimeError('Cannot determine Secure Boot trust state')
+    if mokutil_missing:
+        missing = ['mokutil']
+        if shutil.which('openssl') is None:
+            missing.append('openssl')
+        tools = ', '.join(missing)
+        raise RuntimeError(
+            f'Secure Boot is enabled, but required tool(s) are missing: {tools}; '
+            f'install {tools} and retry.'
+        )
     key = run('modinfo', '-F', 'sig_key', module, timeout=10).replace(':', '').lower()
     # Only certificates actually matching the artifact are accepted.
     certificates = [Path('/var/lib/dkms/mok.pub'), Path('/etc/dkms/mok.pub'),
@@ -279,9 +298,15 @@ def signing_check(module):
     for certificate in certificates:
         if not certificate.is_file():
             continue
-        text = run('openssl', 'x509', '-inform', 'DER', '-in', str(certificate),
-                   '-noout', '-serial', '-issuer', '-nameopt', 'multiline',
-                   '-ext', 'subjectKeyIdentifier', timeout=10)
+        try:
+            text = run('openssl', 'x509', '-inform', 'DER', '-in', str(certificate),
+                       '-noout', '-serial', '-issuer', '-nameopt', 'multiline',
+                       '-ext', 'subjectKeyIdentifier', timeout=10)
+        except FileNotFoundError:
+            raise RuntimeError(
+                'Secure Boot is enabled, but required tool "openssl" is missing; '
+                'install openssl and retry.'
+            ) from None
         identifiers = re.findall(r'(?:[0-9A-Fa-f]{2}:){7,}[0-9A-Fa-f]{2}', text)
         matches_key_id = bool(key and any(value.replace(':', '').lower() == key for value in identifiers))
         # kmod may report the PKCS#7 issuer and serial instead of the key ID.
@@ -295,6 +320,11 @@ def signing_check(module):
         if matches_key_id or matches_issuer_serial:
             try:
                 check_enrollment(certificate)
+            except FileNotFoundError:
+                raise RuntimeError(
+                    'Secure Boot is enabled, but required tool "mokutil" is missing; '
+                    'install mokutil and retry.'
+                ) from None
             except RuntimeError as exc:
                 raise RuntimeError(
                     f'Secure Boot: {exc}. '

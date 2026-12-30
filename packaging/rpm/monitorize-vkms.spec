@@ -18,7 +18,7 @@ BuildRequires: git-core
 BuildRequires: polkit
 BuildRequires: python3-dbus-python
 Requires: python3 >= 3.11
-Requires: python3-dbus-python, python3-gobject, dkms, polkit, systemd, util-linux, wlr-randr
+Requires: python3-dbus-python, python3-gobject, dkms, mokutil, openssl, polkit, systemd, util-linux, wlr-randr
 Requires(post): dkms
 Requires(postun): dkms
 Recommends: kernel-default-devel
@@ -26,7 +26,7 @@ Recommends: kernel-default-devel
 BuildRequires: git
 BuildRequires: python3-dbus
 Requires: python3 >= 3.11
-Requires: python3-dbus, python3-gobject, dkms, polkit, systemd, util-linux, wlr-randr
+Requires: python3-dbus, python3-gobject, dkms, mokutil, openssl, polkit, systemd, util-linux, wlr-randr
 Requires(post): dkms
 Requires(postun): dkms
 Recommends: kernel-devel

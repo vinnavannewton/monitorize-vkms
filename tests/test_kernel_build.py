@@ -173,6 +173,49 @@ class KernelBuildTests(unittest.TestCase):
                             worker.signing_check('module')
                         enrollment.assert_not_called()
 
+    def test_signing_check_missing_mokutil_uses_efivar_fallback(self):
+        from monitorize_vkms import secure_boot
+        with tempfile.TemporaryDirectory() as directory:
+            efivar = Path(directory) / 'SecureBoot'
+            # Secure Boot disabled in efivar -> passes even without mokutil
+            efivar.write_bytes(b'\x06\x00\x00\x00\x00')
+            with patch.object(worker.Path, 'exists', return_value=True), \
+                 patch.object(worker, 'run', side_effect=FileNotFoundError('mokutil')), \
+                 patch.object(secure_boot, 'SECURE_BOOT_EFIVAR', efivar):
+                worker.signing_check('module')
+
+            # Secure Boot enabled in efivar -> fails closed naming mokutil
+            efivar.write_bytes(b'\x06\x00\x00\x00\x01')
+            with patch.object(worker.Path, 'exists', return_value=True), \
+                 patch.object(worker, 'run', side_effect=FileNotFoundError('mokutil')), \
+                 patch.object(secure_boot, 'SECURE_BOOT_EFIVAR', efivar):
+                with self.assertRaisesRegex(RuntimeError, 'mokutil'):
+                    worker.signing_check('module')
+
+            # Efivar missing -> indeterminate -> fails closed naming mokutil
+            efivar.unlink()
+            with patch.object(worker.Path, 'exists', return_value=True), \
+                 patch.object(worker, 'run', side_effect=FileNotFoundError('mokutil')), \
+                 patch.object(secure_boot, 'SECURE_BOOT_EFIVAR', efivar):
+                with self.assertRaisesRegex(RuntimeError, 'mokutil'):
+                    worker.signing_check('module')
+
+    def test_signing_check_missing_openssl_fails_closed_naming_openssl(self):
+        def command(*args, **kwargs):
+            if args[:2] == ('mokutil', '--sb-state'):
+                return 'SecureBoot enabled'
+            if args[0] == 'modinfo':
+                return 'AA:BB:CC:DD:EE:FF:00:11'
+            if args[0] == 'openssl':
+                raise FileNotFoundError('openssl')
+            raise AssertionError(args)
+
+        with patch.object(worker.Path, 'exists', return_value=True), \
+             patch.object(worker.Path, 'is_file', return_value=True), \
+             patch.object(worker, 'run', side_effect=command):
+            with self.assertRaisesRegex(RuntimeError, 'openssl'):
+                worker.signing_check('module')
+
     def test_save_skips_rewrite_when_only_updated_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             state_dir = Path(directory)
