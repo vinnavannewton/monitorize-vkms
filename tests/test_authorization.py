@@ -166,3 +166,61 @@ class AuthorizationTest(unittest.TestCase):
              patch.object(dbus_service.subprocess, 'run', return_value=err_result):
             with self.assertRaisesRegex(PermissionError, 'No authentication agent found'):
                 dbus_service._request(':1.1', 1000, 'create', ['create'], interactive=True)
+
+    def test_authorization_state_returns_structured_failure_on_corrupt_permission_and_root(self):
+        root_state = auth.state(0)
+        self.assertFalse(root_state['success'])
+        self.assertFalse(root_state['unattended_enabled'])
+        self.assertFalse(root_state['repair_required'])
+
+        auth.set_enabled(1000, True)
+        path = self.directory / '1000.json'
+        path.write_text('{not valid json')
+        corrupt = auth.state(1000)
+        self.assertFalse(corrupt['success'])
+        self.assertFalse(corrupt['unattended_enabled'])
+        self.assertTrue(corrupt['repair_required'])
+
+        path.chmod(0o666)
+        insecure = auth.state(1000)
+        self.assertFalse(insecure['success'])
+        self.assertFalse(insecure['unattended_enabled'])
+        self.assertTrue(insecure['repair_required'])
+
+    def test_read_only_queries_use_dedicated_executor_when_mutating_pool_is_busy(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import Mock
+
+        gate = threading.Event()
+        started = threading.Event()
+        query_done = threading.Event()
+        query_result = {}
+
+        def fake_live(sender, uid, action, argv, interactive):
+            if action == 'create':
+                started.set()
+                gate.wait(timeout=5)
+                return json.dumps({'success': True})
+            return json.dumps({'success': True, 'action': action})
+
+        svc = dbus_service.MonitorizeVkmsService.__new__(dbus_service.MonitorizeVkmsService)
+        svc.bus = Mock()
+        svc.bus.get_unix_user.return_value = 1000
+
+        with ThreadPoolExecutor(max_workers=1) as mut_pool, \
+             ThreadPoolExecutor(max_workers=1) as qry_pool, \
+             patch.object(dbus_service, 'POOL', mut_pool), \
+             patch.object(dbus_service, 'QUERY_POOL', qry_pool), \
+             patch.object(dbus_service, '_run_live_request', side_effect=fake_live), \
+             patch.object(dbus_service.GLib, 'idle_add', side_effect=lambda fn, arg: fn(arg)):
+            svc._dispatch(':1.1', 'create', ['create'], lambda r: None, lambda e: None)
+            self.assertTrue(started.wait(timeout=2))
+            svc._dispatch(
+                ':1.2', 'status', ['status'],
+                lambda r: (query_result.update(json.loads(r)), query_done.set()),
+                lambda e: query_done.set(),
+            )
+            self.assertTrue(query_done.wait(timeout=2))
+            self.assertEqual(query_result.get('action'), 'status')
+            gate.set()

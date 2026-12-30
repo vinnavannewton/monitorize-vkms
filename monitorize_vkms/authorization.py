@@ -79,10 +79,18 @@ def read(uid):
 
 
 def state(uid):
-    try:record = read(uid)
+    if type(uid) is not int or uid <= 0:
+        return dict(success=False, authorization_version=VERSION, unattended_enabled=False,
+                    repair_required=False, message='A non-root Unix user is required.')
+    try:
+        record = read(uid)
     except StaleAuthorizationError:
-        return dict(success=True,authorization_version=VERSION,unattended_enabled=False,
-                    repair_required=True,message='VKMS authorization needs renewal. Enable it again to authorize this account.')
+        return dict(success=True, authorization_version=VERSION, unattended_enabled=False,
+                    repair_required=True,
+                    message='VKMS authorization needs renewal. Enable it again to authorize this account.')
+    except (ValueError, PermissionError, OSError) as exc:
+        return dict(success=False, authorization_version=VERSION, unattended_enabled=False,
+                    repair_required=True, message=str(exc))
     return dict(success=True, authorization_version=VERSION,
                 unattended_enabled=bool(record and record['enabled']))
 

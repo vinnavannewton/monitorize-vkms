@@ -31,7 +31,10 @@ INTERFACE = BUS_NAME
 HELPER = Path("/usr/libexec/monitorize-vkms/monitorize-vkms-helper")
 ACTION_PREFIX = "io.github.vinnavannewton.monitorize-vkms."
 POOL = ThreadPoolExecutor(max_workers=2)
+QUERY_POOL = ThreadPoolExecutor(max_workers=2)
 ADMISSION = threading.BoundedSemaphore(8)
+QUERY_ADMISSION = threading.BoundedSemaphore(8)
+READ_ONLY_ACTIONS = frozenset(("status", "capability", "list-named"))
 
 
 def _valid_display(display: str) -> str:
@@ -143,7 +146,11 @@ class MonitorizeVkmsService(dbus.service.Object):
             error(dbus.DBusException(f"Could not identify D-Bus caller: {exc}"))
             return
 
-        if not ADMISSION.acquire(blocking=False):
+        is_query = action in READ_ONLY_ACTIONS
+        pool = QUERY_POOL if is_query else POOL
+        admission = QUERY_ADMISSION if is_query else ADMISSION
+
+        if not admission.acquire(blocking=False):
             error(dbus.DBusException('VKMS service is busy. Retry later.'))
             return
 
@@ -165,18 +172,26 @@ class MonitorizeVkmsService(dbus.service.Object):
             else:
                 GLib.idle_add(reply, result)
             finally:
-                ADMISSION.release()
+                admission.release()
 
         try:
-            future = POOL.submit(_run_live_request, sender, uid, action, argv, interactive)
+            future = pool.submit(_run_live_request, sender, uid, action, argv, interactive)
         except Exception:
-            ADMISSION.release()
+            admission.release()
             raise
         future.add_done_callback(finished)
 
     @dbus.service.method(INTERFACE, in_signature='', out_signature='s', sender_keyword='sender')
     def GetAuthorizationState(self, sender=None):
-        return json.dumps(authorization.state(int(self.bus.get_unix_user(sender))))
+        try:
+            uid = int(self.bus.get_unix_user(sender))
+        except (dbus.DBusException, ValueError, TypeError) as exc:
+            return json.dumps(dict(
+                success=False, authorization_version=authorization.VERSION,
+                unattended_enabled=False, repair_required=False,
+                message=f'Could not identify D-Bus caller: {exc}',
+            ))
+        return json.dumps(authorization.state(uid))
 
     @dbus.service.method(INTERFACE, in_signature='siid', out_signature='s', sender_keyword='sender',
                          async_callbacks=('reply', 'error'))
