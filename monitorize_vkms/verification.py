@@ -56,6 +56,10 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
         check('Module installed for running kernel', module_installed, module_detail)
         if code == 0:
             _, name = command('modinfo', '-F', 'name', module)
+            release_code, release = command('modinfo', '-F', 'version', module)
+            check('On-disk module matches installed release',
+                  release_code == 0 and bool(version) and release == version,
+                  f'Installed release: {version}, on-disk module: {release or "unknown"}')
             _, vermagic = command('modinfo', '-F', 'vermagic', module)
             _, parameters = command('modinfo', '-p', module)
             check('Module identity and kernel compatibility', name == 'monitorize_vkms'

@@ -26,6 +26,7 @@ class VerificationTests(unittest.TestCase):
                   '/lib/modules/test-kernel/updates/monitorize_vkms.ko',
                   ('modinfo', '-k', 'test-kernel', '-n', 'vkms'):
                   '/lib/modules/test-kernel/kernel/drivers/gpu/drm/vkms/vkms.ko',
+                  ('modinfo', '-F', 'version'): '1.0',
                   ('modinfo', '-F', 'name'): 'monitorize_vkms',
                   ('modinfo', '-F', 'vermagic'): 'test-kernel SMP',
                   ('modinfo', '-p'): 'create_default_dev:bool',
@@ -65,6 +66,14 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(result['state'], 'working', result)
         self.assertTrue(all(args[0] in ('modinfo', 'dkms', 'systemctl') for args in self.commands))
         self.assertFalse(any('restart' in args or 'start' in args for args in self.commands))
+
+    def test_installed_release_must_match_the_binary_selected_for_the_kernel(self):
+        self.healthy()
+        self.write('/usr/lib/monitorize-vkms/VERSION', '1.1')
+        result = verify(root=self.root, kernel='test-kernel', run=self.probe)
+        self.assertEqual(result['state'], 'needs_attention')
+        check = next(c for c in result['checks'] if c['name'] == 'On-disk module matches installed release')
+        self.assertIn('on-disk module: 1.0', check['detail'])
 
     def test_no_markers_and_no_module_is_not_installed(self):
         result = verify(root=self.root, kernel='test-kernel',

@@ -44,6 +44,8 @@ class KernelBuildTests(unittest.TestCase):
             def command(*args, **kwargs):
                 if args[:3] == ('modinfo', '-k', 'future'):
                     return '/lib/modules/future/extra/monitorize_vkms.ko.xz'
+                if args[:3] == ('modinfo', '-F', 'version'):
+                    return worker.__version__
                 return 'future SMP'
             with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), patch.object(worker, 'fingerprint', return_value='hash'), patch.object(worker, 'signing_check'), patch.object(worker, 'save') as save, patch.object(worker, 'run', side_effect=command):
                 worker.prepare('future')
@@ -60,6 +62,8 @@ class KernelBuildTests(unittest.TestCase):
             def command(*args, **kwargs):
                 if args[:2] == ('modinfo', '-k'):
                     return '/lib/modules/future/updates/monitorize_vkms.ko'
+                if args[:3] == ('modinfo', '-F', 'version'):
+                    return worker.__version__
                 return 'future SMP'
 
             with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), \
@@ -110,6 +114,27 @@ class KernelBuildTests(unittest.TestCase):
                 worker.signing_check('module')
             self.assertFalse(any(call.args[:2] == ('mokutil', '--test-key') for call in run.call_args_list))
 
+    def test_background_probe_reports_artifact_version_and_keeps_the_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _make_complete_headers(root, 'future')
+            (root / 'future.json').write_text('[]')
+            module = '/lib/modules/future/updates/monitorize_vkms.ko.zst'
+
+            def command(*args, **kwargs):
+                return {'-k': module, 'vermagic': 'future SMP', 'version': '0.0'}[
+                    args[1] if args[1] == '-k' else args[2]]
+
+            with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), \
+                 patch.object(worker, 'fingerprint', return_value='test'), patch.object(worker, 'save') as save, \
+                 patch.object(worker, 'remove_old_dkms_versions') as remove, patch.object(worker, 'run', side_effect=command):
+                result = worker.prepare('future')
+            self.assertEqual(result['state'], 'needs_attention')
+            self.assertEqual(result['version'], '0.0')
+            self.assertEqual(save.call_args.args[1]['version'], '0.0')
+            self.assertIn('rebuild --kernel future --force', result['detail'])
+            remove.assert_not_called()
+
     def test_prepared_artifact_is_checked_without_build_or_load(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -117,6 +142,8 @@ class KernelBuildTests(unittest.TestCase):
             def command(*args, **kwargs):
                 if args[:3] == ('modinfo', '-k', 'future'):
                     return '/lib/modules/future/extra/monitorize_vkms.ko.xz'
+                if args[:3] == ('modinfo', '-F', 'version'):
+                    return worker.__version__
                 return 'future SMP'
             with patch.object(worker, 'MODULES', root), patch.object(worker, 'STATE', root), patch.object(worker, 'fingerprint', return_value='hash'), patch.object(worker, 'signing_check'), patch.object(worker, 'save') as save, patch.object(worker, 'run', side_effect=command) as run:
                 worker.prepare('future')
@@ -146,6 +173,8 @@ class KernelBuildTests(unittest.TestCase):
                     if args[:2] == ('dkms', 'install'):
                         installed['done'] = True
                         return ''
+                    if args[:3] == ('modinfo', '-F', 'version'):
+                        return worker.__version__
                     if args[:2] == ('modinfo', '-F'):
                         return 'future SMP'
                     return ''
@@ -247,6 +276,23 @@ class KernelBuildTests(unittest.TestCase):
              patch.object(worker, 'run', side_effect=command):
             with self.assertRaisesRegex(RuntimeError, 'openssl'):
                 worker.signing_check('module')
+
+    def test_package_umask_does_not_hide_unchanged_build_records_or_expose_grants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'monitorize-vkms/kernel-builds'
+            private = state.parent / 'authorization'
+            private.mkdir(parents=True, mode=0o700)
+            state.parent.chmod(0o700)
+            state.mkdir(mode=0o700)
+            record = state / 'future.json'
+            record.write_text('{"state":"prepared"}')
+            record.chmod(0o600)
+            with patch.object(worker, 'STATE', state), patch.object(worker, 'trusted_directory'):
+                worker.save('future', {'state': 'prepared'})
+            self.assertEqual(state.parent.stat().st_mode & 0o777, 0o711)
+            self.assertEqual(state.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(record.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
 
     def test_save_skips_rewrite_when_only_updated_changes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -481,6 +527,8 @@ class DanglingDkmsUpgradeTests(unittest.TestCase):
                 if args[:2] == ('dkms', 'remove'):
                     events.append(args)
                     return ''
+                if args[:3] == ('modinfo', '-F', 'version'):
+                    return worker.__version__
                 if args[:2] == ('modinfo', '-F'):
                     return 'future SMP'
                 return ''

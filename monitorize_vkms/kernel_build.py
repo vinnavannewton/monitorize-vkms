@@ -179,6 +179,10 @@ def _state_signature(record):
 def save(kernel, value):
     STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
     trusted_directory(STATE)
+    # Recursive mkdir inherits the package manager's umask. Make the shared
+    # state parent traversable, without exposing the private authorization tree.
+    if STATE.parts[-2:] == ('monitorize-vkms', 'kernel-builds'):
+        STATE.parent.chmod(stat.S_IMODE(STATE.parent.stat().st_mode) | 0o011)
     STATE.chmod(0o755)
     target = STATE / (kernel + '.json')
     if target.exists() and not target.is_symlink():
@@ -186,7 +190,8 @@ def save(kernel, value):
             existing = json.loads(target.read_text())
         except (OSError, ValueError):
             existing = None
-        if isinstance(existing, dict) and _state_signature(existing) == _state_signature(value):
+        if (isinstance(existing, dict) and _state_signature(existing) == _state_signature(value)
+                and stat.S_IMODE(target.stat().st_mode) == 0o644):
             return
     fd, name = tempfile.mkstemp(dir=STATE, prefix='.state-')
     try:
@@ -412,6 +417,8 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
             old = json.loads((STATE / (kernel + '.json')).read_text())
         except (OSError, ValueError):
             old = {}
+        if not isinstance(old, dict):
+            old = {}
         if not force and not retry_failed and old.get('fingerprint') == stamp and old.get('state') == 'build_failed':
             value.update(state='build_failed', detail=old.get('detail', 'Build failed'))
             return {**value, 'built_now': False}
@@ -464,7 +471,6 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
                 install_args.append('--force')
             purge_dangling_dkms_versions()
             run(*install_args, timeout=timeout)
-            remove_old_dkms_versions(kernel)
             module = run('modinfo', '-k', kernel, '-n', 'monitorize_vkms', timeout=10)
             built_now = True
         if progress is not None:
@@ -474,7 +480,19 @@ def prepare(kernel, *, timeout=DEFAULT_TIMEOUT, replace_older=False, retry_faile
         vermagic = run('modinfo', '-F', 'vermagic', module, timeout=10).split()
         if not vermagic or vermagic[0] != kernel:
             raise RuntimeError('Module kernel identity mismatch')
+        # DKMS metadata alone cannot prove which binary modprobe will select.
+        # Keep prior releases registered until the replacement itself passes.
+        value.pop('version', None)
+        installed = run('modinfo', '-F', 'version', module, timeout=10).strip()
+        if not re.fullmatch(r'[0-9]+(?:[.][0-9]+){1,2}', installed):
+            raise RuntimeError('The installed Monitorize VKMS module has no valid release version.')
+        value['version'] = installed
+        if installed != __version__:
+            raise RuntimeError(f'Kernel {kernel} still selects Monitorize VKMS {installed}, expected {__version__}. '
+                               f'Run sudo monitorize-vkms rebuild --kernel {kernel} --force.')
         signing_check(module)
+        if built_now:
+            remove_old_dkms_versions(kernel)
         value.update(state='prepared', detail='Installed for this kernel; runtime acceptance requires boot verification')
         if built_now and kernel == os.uname().release:
             try:
