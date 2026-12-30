@@ -237,3 +237,24 @@ class NamedTests(unittest.TestCase):
              patch.object(maintenance,'read_lease',side_effect=[None,{'name':'tab 1'}]):
             with self.assertRaisesRegex(RuntimeError,'Remove all named'):
                 maintenance.assert_removal_safe()
+
+    def test_unattended_named_dispatch_uses_inactive_session_and_checks_grant(self):
+        lock = os.open(self.root / 'lock-unattended', os.O_CREAT | os.O_RDWR, 0o600)
+        with patch.dict(os.environ, {'PKEXEC_UID': '1000', 'MONITORIZE_VKMS_UNATTENDED': '1'}), \
+             patch.object(helper, '_acquire_lifecycle_lock', return_value=lock), \
+             patch.object(helper, '_configfs_root', return_value=self.root), \
+             patch('monitorize_vkms.authorization.read', return_value={'enabled': True}), \
+             patch.object(helper, '_active_session', return_value=('s1', {})) as active_session, \
+             patch.object(helper, '_require_bootstrap'), \
+             patch.object(named, 'create', return_value={'success': True}):
+            res = named.dispatch(SimpleNamespace(operation='create-named', name='tab 1', mode=[1920, 1080, 60]), [])
+            self.assertTrue(res['success'])
+            active_session.assert_called_once_with(1000, allow_inactive=True)
+
+        lock2 = os.open(self.root / 'lock-unattended-2', os.O_CREAT | os.O_RDWR, 0o600)
+        with patch.dict(os.environ, {'PKEXEC_UID': '1000', 'MONITORIZE_VKMS_UNATTENDED': '1'}), \
+             patch.object(helper, '_acquire_lifecycle_lock', return_value=lock2), \
+             patch.object(helper, '_configfs_root', return_value=self.root), \
+             patch('monitorize_vkms.authorization.read', return_value={'enabled': False}):
+            with self.assertRaisesRegex(helper.VkmsHelperError, 'missing or revoked'):
+                named.dispatch(SimpleNamespace(operation='create-named', name='tab 1', mode=[1920, 1080, 60]), [])

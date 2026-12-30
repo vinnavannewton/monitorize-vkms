@@ -58,6 +58,47 @@ class TestPolkitPolicy(unittest.TestCase):
         self.assertEqual(destroy.findtext("defaults/allow_any"), "no")
         self.assertEqual(destroy.findtext("defaults/allow_inactive"), "no")
 
+    def test_dbus_methods_dispatch_matching_polkit_actions(self):
+        import ast
+        dbus_path = Path(__file__).resolve().parent.parent / "monitorize_vkms/dbus_service.py"
+        tree = ast.parse(dbus_path.read_text())
+        root = ET.parse(POLICY).getroot()
+        policy_actions = {action.attrib["id"]: action for action in root.findall("action")}
+
+        dispatched = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name == "MonitorizeVkmsService":
+                for item in node.body:
+                    if not isinstance(item, ast.FunctionDef):
+                        continue
+                    for call in ast.walk(item):
+                        if (isinstance(call, ast.Call)
+                                and isinstance(call.func, ast.Attribute)
+                                and call.func.attr == "_dispatch"):
+                            self.assertGreaterEqual(len(call.args), 3, item.name)
+                            action_node = call.args[1]
+                            self.assertIsInstance(action_node, ast.Constant, item.name)
+                            dispatched[item.name] = action_node.value
+
+        self.assertEqual(dispatched, {
+            "CreateDisplayUnattended": "create",
+            "GetCapabilities": "capability",
+            "GetStatus": "status",
+            "CreateDisplay": "create",
+            "CreateNamedDisplay": "create-named",
+            "DestroyNamedDisplay": "destroy-named",
+            "ListNamedDisplays": "list-named",
+            "DestroyDisplay": "destroy",
+            "DestroyAll": "destroy-all",
+        })
+        for method_name, action in dispatched.items():
+            action_id = ACTION_PREFIX + action
+            with self.subTest(method=method_name, action_id=action_id):
+                self.assertIn(action_id, policy_actions)
+                if action.endswith("-named"):
+                    self.assertEqual(policy_actions[action_id].findtext("defaults/allow_any"), "no")
+                    self.assertEqual(policy_actions[action_id].findtext("defaults/allow_inactive"), "no")
+
 
 if __name__ == "__main__":
     unittest.main()

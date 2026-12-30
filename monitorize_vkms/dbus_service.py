@@ -47,7 +47,7 @@ def _request(sender: str, uid: int, action: str, argv: list[str], interactive=Tr
         # requests can still use the ordinary Polkit authorization path.
         if not interactive:raise
         record=None
-    cleanup = action in ('destroy', 'destroy-all')
+    cleanup = action in ('destroy', 'destroy-all', 'destroy-named', 'destroy-all-named')
     enrolled = bool(record and record['enabled'])
     if not (enrolled or (record and cleanup)):
         if not interactive:
@@ -147,7 +147,7 @@ class MonitorizeVkmsService(dbus.service.Object):
         def finished(future):
             try:
                 result = future.result()
-                if action == 'create':
+                if action in ('create', 'create-named'):
                     response = json.loads(result)
                     try:
                         still_owned = _sender_uid(sender) == uid
@@ -222,7 +222,7 @@ class MonitorizeVkmsService(dbus.service.Object):
         except ValueError as exc:
             error(dbus.DBusException(str(exc)))
             return
-        self._dispatch(sender, "create", ["create-named", f"--name={name}", "--mode",
+        self._dispatch(sender, "create-named", ["create-named", f"--name={name}", "--mode",
                                            str(width), str(height), str(refresh)], reply, error)
 
     @dbus.service.method(INTERFACE, in_signature="ss", out_signature="s", sender_keyword="sender",
@@ -237,12 +237,12 @@ class MonitorizeVkmsService(dbus.service.Object):
         argv = ["destroy-named", f"--name={name}"]
         if generation:
             argv.extend(("--generation", str(generation)))
-        self._dispatch(sender, "destroy", argv, reply, error)
+        self._dispatch(sender, "destroy-named", argv, reply, error)
 
     @dbus.service.method(INTERFACE, in_signature="", out_signature="s", sender_keyword="sender",
                          async_callbacks=("reply", "error"))
     def ListNamedDisplays(self, reply, error, sender=None):
-        self._dispatch(sender, "status", ["list-named"], reply, error)
+        self._dispatch(sender, "list-named", ["list-named"], reply, error)
 
     @dbus.service.method(INTERFACE, in_signature="ss", out_signature="s", sender_keyword="sender",
                          async_callbacks=("reply", "error"))

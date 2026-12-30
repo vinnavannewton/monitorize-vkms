@@ -169,7 +169,14 @@ def dispatch(args, logs):
         if args.operation == 'list-named':
             return dict(success=True, named_displays_protocol=1, displays=list_displays(h, uid))
         root = h._configfs_root(logs)
-        session, env = h._active_session(uid)
+        if os.environ.get('MONITORIZE_VKMS_UNATTENDED') == '1':
+            from monitorize_vkms.authorization import read as authorization_record
+            record = authorization_record(uid)
+            if not record or (args.operation == 'create-named' and not record['enabled']):
+                raise h.VkmsHelperError('Unattended VKMS authorization is missing or revoked.')
+            session, env = h._active_session(uid, allow_inactive=True)
+        else:
+            session, env = h._active_session(uid)
         if args.operation == 'create-named':
             h._require_bootstrap(root, logs)
             return create(args, root, uid, session, env, h, logs)
