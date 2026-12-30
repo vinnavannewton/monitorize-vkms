@@ -9,6 +9,7 @@ import tempfile
 import stat
 
 from monitorize_vkms.kernel_headers import inspect_kernel_headers
+from monitorize_vkms.secure_boot import check_secure_boot_trust
 
 REBOOT_RECORD = '/var/lib/monitorize-vkms/reboot-required.json'
 
@@ -58,6 +59,9 @@ def verify(*, root=Path('/'), kernel=None, run=subprocess.run):
             _, parameters = command('modinfo', '-p', module)
             check('Module identity and kernel compatibility', name == 'monitorize_vkms'
                   and vermagic.split()[:1] == [kernel] and 'create_default_dev:' in parameters)
+        sb_trust = check_secure_boot_trust(module if code == 0 else '', root=root, run=run)
+        if sb_trust['applicable']:
+            check('Secure Boot MOK trust', sb_trust['passed'], sb_trust['detail'])
         stock_code, stock = command('modinfo', '-k', kernel, '-n', 'vkms')
         if stock_code == 0:
             check('Stock VKMS preserved', stock == '(builtin)' or stock.startswith(

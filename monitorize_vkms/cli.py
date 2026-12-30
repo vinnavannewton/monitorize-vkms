@@ -9,6 +9,7 @@ from pathlib import Path
 import select
 import shutil
 import signal
+import subprocess
 import sys
 from typing import Any
 
@@ -30,6 +31,7 @@ from monitorize_vkms.errors import (
 from monitorize_vkms.helper_client import HELPER_PATH, helper_response
 from monitorize_vkms.mode import parse_mode
 from monitorize_vkms.names import validate_name
+from monitorize_vkms.secure_boot import check_secure_boot_trust
 
 
 def _json_out(data: dict[str, Any], exit_code: int = 0) -> int:
@@ -364,6 +366,26 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         f"Path: {mod_path}" if mod_path.is_dir() else "Module not loaded in kernel",
         "Run: sudo ./install.sh and reboot, or run: sudo modprobe monitorize_vkms create_default_dev=0",
     )
+
+    # 1b. Secure Boot MOK trust (read-only)
+    module_file = ""
+    try:
+        modinfo = subprocess.run(
+            ["modinfo", "-k", os.uname().release, "-n", "monitorize_vkms"],
+            capture_output=True, text=True, check=False, timeout=3,
+        )
+        if modinfo.returncode == 0:
+            module_file = modinfo.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    sb_trust = check_secure_boot_trust(module_file)
+    if sb_trust["applicable"]:
+        check(
+            "Secure Boot MOK trust",
+            sb_trust["passed"],
+            sb_trust["detail"],
+            sb_trust["remedy"],
+        )
 
     # 2. ConfigFS mounted
     configfs = Path("/sys/kernel/config")

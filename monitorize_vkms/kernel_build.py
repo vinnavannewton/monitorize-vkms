@@ -22,7 +22,7 @@ from monitorize_vkms.kernel_headers import inspect_kernel_headers
 from monitorize_vkms.secure_boot import (
     check_enrollment,
     detect_secure_boot_state,
-    issuer_signer,
+    verify_module_trust,
 )
 from monitorize_vkms.terminal_ui import get_active_progress
 
@@ -291,50 +291,11 @@ def signing_check(module):
             f'Secure Boot is enabled, but required tool(s) are missing: {tools}; '
             f'install {tools} and retry.'
         )
-    key = run('modinfo', '-F', 'sig_key', module, timeout=10).replace(':', '').lower()
-    # Only certificates actually matching the artifact are accepted.
-    certificates = [Path('/var/lib/dkms/mok.pub'), Path('/etc/dkms/mok.pub'),
-                    Path('/var/lib/shim-signed/mok/MOK.der')]
-    for certificate in certificates:
-        if not certificate.is_file():
-            continue
-        try:
-            text = run('openssl', 'x509', '-inform', 'DER', '-in', str(certificate),
-                       '-noout', '-serial', '-issuer', '-nameopt', 'multiline',
-                       '-ext', 'subjectKeyIdentifier', timeout=10)
-        except FileNotFoundError:
-            raise RuntimeError(
-                'Secure Boot is enabled, but required tool "openssl" is missing; '
-                'install openssl and retry.'
-            ) from None
-        identifiers = re.findall(r'(?:[0-9A-Fa-f]{2}:){7,}[0-9A-Fa-f]{2}', text)
-        matches_key_id = bool(key and any(value.replace(':', '').lower() == key for value in identifiers))
-        # kmod may report the PKCS#7 issuer and serial instead of the key ID.
-        serial = re.search(r'^serial=([0-9a-f]+)$', text, re.MULTILINE | re.IGNORECASE)
-        signer = issuer_signer(text)
-        matches_issuer_serial = bool(
-            key and re.fullmatch(r'[0-9a-f]+', key)
-            and serial and signer and int(serial[1], 16) == int(key, 16)
-            and run('modinfo', '-F', 'signer', module, timeout=10) == signer
-        )
-        if matches_key_id or matches_issuer_serial:
-            try:
-                check_enrollment(certificate)
-            except FileNotFoundError:
-                raise RuntimeError(
-                    'Secure Boot is enabled, but required tool "mokutil" is missing; '
-                    'install mokutil and retry.'
-                ) from None
-            except RuntimeError as exc:
-                raise RuntimeError(
-                    f'Secure Boot: {exc}. '
-                    f'Run "sudo mokutil --import {certificate}", reboot, and confirm enrollment in MOK Manager '
-                    '(or disable Secure Boot in firmware).'
-                ) from None
-            return
-    raise RuntimeError(
-        'Secure Boot: enroll the certificate matching the module signing key; '
-        'custom signing configuration requires manual verification.'
+    verify_module_trust(
+        module,
+        run_command=lambda *args: run(*args, timeout=10),
+        enrollment_checker=lambda cert: check_enrollment(Path(cert)),
+        path_cls=Path,
     )
 
 

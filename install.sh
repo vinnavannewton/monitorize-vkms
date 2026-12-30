@@ -427,10 +427,13 @@ verify_installation() {
 	esac
 
 	if [[ "$SECURE_BOOT_STATE" == "enabled" ]]; then
+		local sb_detail=""
 		signer="$(modinfo -F signer "$preferred")"
 		[[ -n "$signer" ]] || die "Secure Boot is enabled but DKMS produced an unsigned module"
-		secure_boot_key_is_enrolled "$preferred" ||
-			die "${MODULE_NAME} is signed by ${signer}, but no enrolled DKMS certificate could be verified; enroll the DKMS MOK first (recommended), or disable Secure Boot in BIOS/UEFI and retry. Import the matching certificate with sudo mokutil --import /var/lib/dkms/mok.pub, reboot, then confirm Enroll MOK in the machine console"
+		if ! sb_detail="$(secure_boot_key_is_enrolled "$preferred" 2>&1)"; then
+			die "${MODULE_NAME} is signed by ${signer}, but Secure Boot trust verification failed: ${sb_detail}"
+		fi
+		log "$sb_detail"
 	fi
 }
 

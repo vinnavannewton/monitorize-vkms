@@ -107,3 +107,37 @@ class VerificationTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, state, '')
                 return self.probe(args, **kwargs)
             self.assertEqual(verify(root=self.root, kernel='test-kernel', run=probe)['state'], expected)
+
+    def test_secure_boot_mok_trust_check_in_verify(self):
+        self.healthy()
+        (self.root / 'sys/firmware/efi').mkdir(parents=True)
+        self.write('/var/lib/dkms/mok.pub', 'cert')
+        key = 'AA:BB:CC:DD:EE:FF:00:11'
+
+        def probe_enrolled(args, **kwargs):
+            if args[:2] == ['mokutil', '--sb-state']:
+                return subprocess.CompletedProcess(args, 0, 'SecureBoot enabled\n', '')
+            if args[:3] == ['modinfo', '-F', 'sig_key']:
+                return subprocess.CompletedProcess(args, 0, key + '\n', '')
+            if args[0] == 'openssl':
+                return subprocess.CompletedProcess(args, 0, f'Subject Key Identifier:\n    {key}\n', '')
+            if args[:2] == ['mokutil', '--test-key']:
+                return subprocess.CompletedProcess(args, 0, f'{args[2]} is already enrolled\n', '')
+            return self.probe(args, **kwargs)
+
+        res_ok = verify(root=self.root, kernel='test-kernel', run=probe_enrolled)
+        self.assertEqual(res_ok['state'], 'working', res_ok)
+        sb_checks = [c for c in res_ok['checks'] if c['name'] == 'Secure Boot MOK trust']
+        self.assertEqual(len(sb_checks), 1)
+        self.assertEqual(sb_checks[0]['status'], 'PASS')
+
+        def probe_unsigned(args, **kwargs):
+            if args[:3] == ['modinfo', '-F', 'sig_key']:
+                return subprocess.CompletedProcess(args, 0, '\n', '')
+            return probe_enrolled(args, **kwargs)
+
+        res_bad = verify(root=self.root, kernel='test-kernel', run=probe_unsigned)
+        self.assertEqual(res_bad['state'], 'needs_attention', res_bad)
+        sb_bad = [c for c in res_bad['checks'] if c['name'] == 'Secure Boot MOK trust'][0]
+        self.assertEqual(sb_bad['status'], 'FAIL')
+        self.assertIn('unsigned', sb_bad['detail'])

@@ -96,3 +96,79 @@ class EnrollmentTests(unittest.TestCase):
             executable.chmod(0o755)
             with patch.dict(os.environ, {'PATH': directory + os.pathsep + os.environ['PATH']}):
                 secure_boot.check_enrollment(CERT)
+
+    def test_dkms_framework_conf_and_dropins_parsed_without_shell_eval(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'etc/dkms/framework.conf.d').mkdir(parents=True)
+            (root / 'etc/dkms/framework.conf').write_text(
+                '# comment\n'
+                'mok_certificate="/etc/custom/first.der"\n'
+                'mok_certificate=$HOME/ignored.der\n'
+                'mok_certificate=relative/ignored.der\n'
+            )
+            (root / 'etc/dkms/framework.conf.d/10-local.conf').write_text(
+                "mok_certificate = '/etc/custom/second.pem' # trailing\n"
+            )
+            certs = secure_boot.dkms_mok_certificates(root=root)
+            self.assertEqual(certs[0], '/etc/custom/second.pem')
+            self.assertEqual(certs[1], '/etc/custom/first.der')
+            self.assertIn('/var/lib/dkms/mok.pub', certs)
+            self.assertIn('/var/lib/shim-signed/mok/MOK.der', certs)
+            self.assertFalse(any('$HOME' in c or 'relative' in c for c in certs))
+
+    def test_pem_fallback_and_unreadable_cert_does_not_abort_loop(self):
+        key = 'AA:BB:CC:DD:EE:FF:00:11'
+        certs = ('/bad/unreadable.der', '/good/mok.pem')
+
+        def command(*args):
+            if args[:3] == ('modinfo', '-F', 'sig_key'):
+                return key
+            if args[0] == 'openssl':
+                inform = args[args.index('-inform') + 1]
+                target = args[args.index('-in') + 1]
+                if target == '/bad/unreadable.der':
+                    raise RuntimeError('corrupt')
+                if target == '/good/mok.pem' and inform == 'DER':
+                    raise RuntimeError('not DER')
+                if target == '/good/mok.pem' and inform == 'PEM':
+                    return f'Subject Key Identifier:\n    {key}'
+            raise AssertionError(args)
+
+        with patch.object(secure_boot.Path, 'is_file', return_value=True):
+            enrollment = Mock()
+            matched = secure_boot.verify_module_trust(
+                'module',
+                run_command=command,
+                enrollment_checker=enrollment,
+                certificates=certs,
+            )
+            self.assertEqual(matched, '/good/mok.pem')
+            enrollment.assert_called_once_with('/good/mok.pem')
+
+    def test_unsigned_module_reports_explicit_diagnostic(self):
+        with self.assertRaisesRegex(RuntimeError, 'unsigned'):
+            secure_boot.verify_module_trust(
+                'module',
+                run_command=lambda *args: '',
+            )
+
+    def test_unenrolled_matching_cert_includes_exact_import_path(self):
+        key = 'AA:BB:CC:DD:EE:FF:00:11'
+        ubuntu_cert = '/var/lib/shim-signed/mok/MOK.der'
+
+        def command(*args):
+            if args[:3] == ('modinfo', '-F', 'sig_key'):
+                return key
+            return f'Subject Key Identifier:\n    {key}'
+
+        with patch.object(secure_boot.Path, 'is_file', return_value=True):
+            with self.assertRaisesRegex(RuntimeError, f'mokutil --import {ubuntu_cert}'):
+                secure_boot.verify_module_trust(
+                    'module',
+                    run_command=command,
+                    enrollment_checker=Mock(side_effect=RuntimeError('not enrolled')),
+                    certificates=(ubuntu_cert,),
+                )
