@@ -58,6 +58,19 @@ class ReservationTests(unittest.TestCase):
 
 
 class BootEntryTests(unittest.TestCase):
+    def test_boot_retries_only_transient_lifecycle_contention(self):
+        from monitorize_vkms import helper
+        from monitorize_vkms.boot_display import _boot_lock
+        busy = helper.VkmsHelperError('busy')
+        busy.__cause__ = BlockingIOError()
+        with patch.object(helper, '_acquire_lifecycle_lock', side_effect=[busy, 42]), patch('time.sleep') as sleep:
+            self.assertEqual(_boot_lock(helper), 42)
+            sleep.assert_called_once_with(0.1)
+        with patch.object(helper, '_acquire_lifecycle_lock', side_effect=helper.VkmsHelperError('unsafe')), patch('time.sleep') as sleep:
+            with self.assertRaisesRegex(helper.VkmsHelperError, 'unsafe'):
+                _boot_lock(helper)
+            sleep.assert_not_called()
+
     def test_missing_and_disabled_settings_do_not_acquire_lock_or_touch_gpu(self):
         from monitorize_vkms import boot_display, helper
         for settings in (None, {'enabled':False}):

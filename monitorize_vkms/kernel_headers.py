@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import shlex
 
-from monitorize_vkms import __version__
 
 _ARCH_IDS = frozenset({'arch', 'cachyos', 'endeavouros', 'manjaro', 'garuda', 'omarchy'})
 _FEDORA_IDS = frozenset({'fedora', 'rhel', 'centos', 'rocky', 'almalinux', 'nobara', 'bazzite'})
@@ -88,6 +87,10 @@ def _classify_kernel(kernel: str, distro_family: str) -> tuple[str, bool, str, s
     quoted_kernel = shlex.quote(kernel)
 
     # Arch / CachyOS flavors (strict suffixes so custom derivatives fall through to custom).
+    manjaro = re.fullmatch(r'(\d+)\.(\d+)\.\d+-\d+-manjaro', lower)
+    if manjaro and distro_family in ('arch', 'unknown'):
+        package = f'linux{manjaro[1]}{manjaro[2]}-headers'
+        return ('manjaro', True, package, f'sudo pacman -S --needed {package}')
     cachyos_match = _CACHYOS_RE.search(lower)
     if cachyos_match:
         subflavor = cachyos_match.group('subflavor') or ''
@@ -161,7 +164,6 @@ def inspect_kernel_headers(
 ) -> dict[str, object]:
     """Check /lib/modules/<kernel>/build/Makefile and return actionable guidance."""
     target_kernel = kernel or os.uname().release
-    pkg_version = (version or __version__).strip()
     build_dir = _resolve_build_dir(target_kernel, root=root, modules_dir=modules_dir)
     makefile = build_dir / 'Makefile'
     makefile_present = makefile.is_file()
@@ -176,10 +178,7 @@ def inspect_kernel_headers(
     flavor, recognized, header_package, install_command = _classify_kernel(target_kernel, family)
     custom_kernel = not recognized
 
-    quoted_ver = shlex.quote(pkg_version)
-    quoted_kernel = shlex.quote(target_kernel)
-    dkms_rebuild = f'sudo dkms install -m monitorize-vkms -v {quoted_ver} -k {quoted_kernel}'
-    rebuild_command = f'sudo monitorize-vkms rebuild'
+    rebuild_command = f'sudo monitorize-vkms rebuild --kernel {shlex.quote(target_kernel)}'
 
     headers_path = f'/lib/modules/{target_kernel}/build/Makefile'
 
@@ -190,7 +189,7 @@ def inspect_kernel_headers(
         message = (
             f'Kernel headers for {target_kernel} were {reason} ({headers_path}). '
             f'Install matching headers with: {install_command} '
-            f'— then rebuild with: {rebuild_command} (or {dkms_rebuild}) and reboot.'
+            f'— then rebuild with: {rebuild_command} and reboot.'
         )
     else:
         reason = 'incomplete' if status == 'incomplete' else 'not found'
@@ -198,7 +197,7 @@ def inspect_kernel_headers(
             f'No matching kernel headers were found for custom kernel {target_kernel} '
             f'({headers_path} is {reason}). '
             f'Install matching headers for your custom kernel, then run DKMS rebuild: '
-            f'{rebuild_command} (or {dkms_rebuild}) and reboot.'
+            f'{rebuild_command} and reboot.'
         )
 
     return {
@@ -214,7 +213,7 @@ def inspect_kernel_headers(
         'header_package': header_package,
         'install_command': install_command,
         'rebuild_command': rebuild_command,
-        'dkms_rebuild_command': dkms_rebuild,
+        'dkms_rebuild_command': rebuild_command,
         'message': message,
     }
 
@@ -224,7 +223,6 @@ def format_missing_headers_notice(info: dict[str, object]) -> str:
     kernel = str(info['kernel'])
     headers_path = str(info['headers_path'])
     rebuild = str(info['rebuild_command'])
-    dkms_rebuild = str(info['dkms_rebuild_command'])
     lines = [
         '[Monitorize VKMS] DKMS sources and host services installed successfully.',
     ]
@@ -235,13 +233,11 @@ def format_missing_headers_notice(info: dict[str, object]) -> str:
             f"[Monitorize VKMS]   {info['install_command']}",
             '[Monitorize VKMS] Then run DKMS rebuild (or wait for the automatic kernel hook/timer) and reboot:',
             f'[Monitorize VKMS]   {rebuild}',
-            f'[Monitorize VKMS]   (or: {dkms_rebuild})',
         ])
     else:
         lines.extend([
             f'[Monitorize VKMS] No matching kernel headers were found for custom kernel {kernel} ({headers_path}).',
             '[Monitorize VKMS] Install matching kernel headers for your custom kernel, then run DKMS rebuild and reboot:',
             f'[Monitorize VKMS]   {rebuild}',
-            f'[Monitorize VKMS]   (or: {dkms_rebuild})',
         ])
     return '\n'.join(lines)

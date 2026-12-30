@@ -273,6 +273,18 @@ def return_to_greeter(*, state: Path, generation: str, boot_id: str,
         return result
 
 
+def _boot_lock(helper):
+    import time
+
+    for attempt in range(11):
+        try:
+            return helper._acquire_lifecycle_lock()
+        except helper.VkmsHelperError as error:
+            if not isinstance(error.__cause__, BlockingIOError) or attempt == 10:
+                raise
+            time.sleep(0.1)
+
+
 def main() -> int:
     from monitorize_vkms import boot_runtime as runtime, helper
     if os.geteuid() != 0:
@@ -282,7 +294,7 @@ def main() -> int:
     settings = runtime.read_enrollment()
     if settings is None or not settings['enabled'] or not runtime.enrollment_uses_vkms(settings):
         return 0
-    lock = helper._acquire_lifecycle_lock()
+    lock = _boot_lock(helper)
     try:
         root = helper._configfs_root([])
         _, connector = helper._require_bootstrap(root, [], 'mon1')

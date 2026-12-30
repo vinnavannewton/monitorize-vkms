@@ -34,7 +34,7 @@ def read_gate():
 def check_admission():
     value=read_gate()
     if value and os.environ.get('MONITORIZE_VKMS_RECOVERY_TOKEN')!=value['token']:
-        raise RuntimeError('Monitorize host recovery is in progress. Retry after it completes.')
+        raise RuntimeError('Monitorize host recovery is in progress or an earlier attempt was interrupted. If it failed, retry host recovery in Monitorize Settings before updating or removing VKMS.')
 
 
 class Recovery:

@@ -179,6 +179,11 @@ def cmd_remove_managed(args: argparse.Namespace) -> int:
                 outcomes["mon1"] = {"error": str(error)}
             helper_res["success"] = all("error" not in item for item in outcomes.values())
             helper_res["changed"] = any(item.get("changed") for item in outcomes.values())
+    except ValueError as exc:
+        if args.json:
+            return _json_error(str(exc), "removal_failed")
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     except PolkitDenied as exc:
         if args.json:
             return _json_error(str(exc), "polkit_denied")

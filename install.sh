@@ -72,6 +72,7 @@ declare -a BACKUP_TARGETS=()
 declare -a BACKUP_EXISTS=()
 BOOTSTRAP_WAS_ENABLED=0
 SYSTEM_MUTATION_STARTED=0
+RESTORE_HOST_SERVICE=0
 declare -a ROLLBACK_KERNELS=("$KERNEL")
 
 log() { printf '[Monitorize VKMS] %s\n' "$*"; }
@@ -365,9 +366,9 @@ install_dkms() {
 		NEW_PACKAGE_ADDED=1
 		dkms add -m "$PACKAGE_NAME" -v "$MODULE_PACKAGE_VERSION"
 	fi
-	TARGET_KERNEL_ATTEMPTED=1
 	log "Building ${MODULE_NAME} for ${KERNEL}"
 	dkms build -m "$PACKAGE_NAME" -v "$MODULE_PACKAGE_VERSION" -k "$KERNEL"
+	TARGET_KERNEL_ATTEMPTED=1
 	log "Installing ${MODULE_NAME} for ${KERNEL}"
 	dkms install -m "$PACKAGE_NAME" -v "$MODULE_PACKAGE_VERSION" -k "$KERNEL" --directive modprobe_on_install= --directive post_transaction=
 	depmod -a "$KERNEL"
@@ -619,6 +620,24 @@ restore_install_targets() {
 	return "$restore_status"
 }
 
+stop_idle_host_service() {
+	if ((MANAGED_UPDATE)) || [[ -f "$PYTHON_LIB_DIR/source-checkout" ]] || systemctl is-active --quiet monitorize-vkms.service; then
+		/usr/bin/python3 -I -B "${REPOSITORY_DIR}/monitorize_vkms/managed_install.py" check-idle
+		if systemctl is-active --quiet monitorize-vkms.service; then
+			RESTORE_HOST_SERVICE=1
+			systemctl stop monitorize-vkms.service
+		fi
+	fi
+}
+
+restore_host_service() {
+	if ((RESTORE_HOST_SERVICE)); then
+		systemctl daemon-reload || return 1
+		systemctl start monitorize-vkms.service || return 1
+		RESTORE_HOST_SERVICE=0
+	fi
+}
+
 rollback_failed_install() {
 	local status="$1" rollback_status=0 target_kernel
 	if ((status != 0 && ! INSTALL_COMMITTED && SYSTEM_MUTATION_STARTED)); then
@@ -634,6 +653,7 @@ rollback_failed_install() {
 			depmod -a "$target_kernel" >/dev/null 2>&1 || rollback_status=1
 		done
 	fi
+	if ((${RESTORE_HOST_SERVICE:-0} && !rollback_status)); then restore_host_service || rollback_status=1; fi
 	if ((rollback_status)); then
 		warn "Rollback was incomplete; recovery snapshots remain at ${WORK_DIR}"
 		return 0
@@ -682,14 +702,12 @@ main() {
 	check_prerequisites
 	acquire_global_lock
 	/usr/bin/python3 -I "${REPOSITORY_DIR}/monitorize_vkms/package_maintenance.py" pre-upgrade --target-version "$MODULE_PACKAGE_VERSION"
-	if ((MANAGED_UPDATE)); then
-		/usr/bin/python3 -I -B "${REPOSITORY_DIR}/monitorize_vkms/managed_install.py" check-idle
-	fi
 	check_secure_boot
 	trap 'rollback_failed_install $?' EXIT
 	step_progress 2 7 "Compiling compatibility preflight for ${KERNEL}"
 	prebuild_source
 	backup_install_targets
+	stop_idle_host_service
 	SYSTEM_MUTATION_STARTED=1
 	remove_legacy_versions
 	record_stock_module
@@ -720,6 +738,7 @@ main() {
 	done
 	systemctl daemon-reload
 	systemctl enable --now monitorize-vkms-kernel-build.timer
+	restore_host_service
 	INSTALL_COMMITTED=1
 
 	printf '\n==========================================\n'

@@ -26,6 +26,26 @@ class InstallerRollbackTest(unittest.TestCase):
                                     capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_source_update_checks_idle_and_restores_active_service_under_lock(self):
+        main = function('main')
+        self.assertLess(main.index('acquire_global_lock'), main.index('stop_idle_host_service'))
+        self.assertLess(main.index('stop_idle_host_service'), main.index('remove_legacy_versions'))
+        self.assertLess(main.index('restore_host_service'), main.index('INSTALL_COMMITTED=1'))
+        with TemporaryDirectory() as directory:
+            source = SOURCE.replace('/usr/bin/python3 -I -B "${REPOSITORY_DIR}/monitorize_vkms/managed_install.py" check-idle', 'echo idle >> "$LOG"')
+            script = "\n".join(function(name, source) for name in ('stop_idle_host_service', 'restore_host_service', 'rollback_failed_install'))
+            script += """
+
+MANAGED_UPDATE=1; RESTORE_HOST_SERVICE=0; REPOSITORY_DIR="$1"
+WORK_DIR=""; SYSTEM_MUTATION_STARTED=0; INSTALL_COMMITTED=0
+systemctl() { echo "$1" >> "$LOG"; }
+LOG="$1/events"
+stop_idle_host_service
+rollback_failed_install 1 || :
+[[ "$(cat "$LOG")" == $'idle\nis-active\nstop\ndaemon-reload\nstart' ]]
+"""
+            subprocess.run(['bash', '-euc', script, 'test', directory], check=True, timeout=5)
+
     def test_backup_and_restore_existing_and_previously_absent_files(self):
         self.run_shell(["backup_one_target", "restore_install_targets"], '''
 WORK_DIR="$1/backup"
@@ -106,6 +126,25 @@ install_cli_and_tools
 restore_install_targets
 [[ "$(cat "$PYTHON_LIB_DIR/source-checkout")" == /previous/checkout ]]
 ''')
+
+    def test_failed_build_of_registered_release_does_not_remove_kernel(self):
+        self.run_shell(['install_dkms'], """
+PACKAGE_NAME=monitorize-vkms; MODULE_PACKAGE_VERSION=1.6; MODULE_NAME=monitorize_vkms
+KERNEL=test-kernel; TARGET_KERNEL_ATTEMPTED=0
+source_matches_installed() { return 0; }
+log() { :; }
+dkms() {
+    case "$1" in
+        status) echo registered ;;
+        build) return 1 ;;
+        *) exit 90 ;;
+    esac
+}
+trap '[[ "$TARGET_KERNEL_ATTEMPTED" == 0 ]] && exit 0 || exit 1' ERR
+set -E
+install_dkms
+exit 1
+""")
 
     def test_failed_snapshot_stage_does_not_restore_or_delete_existing_targets(self):
         self.run_shell(["rollback_failed_install"], '''

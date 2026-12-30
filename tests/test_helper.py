@@ -80,6 +80,22 @@ class TestConfigfsOwnership(unittest.TestCase):
 
 
 class TestLifecyclePreflight(unittest.TestCase):
+    def test_failed_creation_only_disconnects_its_own_pending_generation(self):
+        from monitorize_vkms import helper
+        pending = dict(state='pending', uid=1000, session='active', generation='ours')
+        with patch.object(helper, '_read_lease', return_value=pending), \
+             patch.object(helper, '_read', return_value=CONNECTOR_STATUS_DISCONNECTED), \
+             patch.object(helper, '_disconnect_connector') as disconnect, patch.object(helper, '_remove_lease') as remove:
+            args = (Path('/root'), Path('/connector'), [], 'mon2', 1000, 'active', {}, 'ours', False)
+            for changes in (dict(protected=True), dict(generation='other'), dict(uid=1001), dict(state='active')):
+                with patch.object(helper, '_read_lease', return_value={**pending, **changes}), self.assertRaises(helper.VkmsHelperError):
+                    helper._rollback_creation(*args)
+            disconnect.assert_not_called()
+            remove.assert_not_called()
+            helper._rollback_creation(*args)
+            disconnect.assert_called_once_with(Path('/connector'), [])
+            remove.assert_called_once_with('mon2')
+
     def test_lease_is_bound_to_owner_boot_edid_mode_and_state(self):
         lease = {"uid": 1000, "session": "3", "boot_id": "boot-a", "edid_sha256": "edid-a",
                  "mode": [1920, 1080, 60], "state": "active"}

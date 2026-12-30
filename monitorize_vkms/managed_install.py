@@ -1,6 +1,5 @@
 """Explicit GUI-authorized source installation, retaining remote-login lifecycle."""
 import argparse
-import fcntl
 import inspect
 import json
 import os
@@ -175,27 +174,13 @@ def install(revision, uid):
         raise ValueError('Monitorize VKMS is no longer installed. Use the GitHub installation page.')
     validate_source(revision, uid)
     lifecycle = remote_lifecycle(uid)
-    service = subprocess.run(['/usr/bin/systemctl', 'is-active', 'monitorize-vkms.service'],
-        capture_output=True, text=True, check=False, timeout=10)
     try:
-        # Never stop a shared service until ownership has been checked under
-        # the same lock used by display creation. The installer rechecks later.
-        fd = os.open('/run/lock/monitorize-vkms.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        try:
-            info = os.fstat(fd)
-            if info.st_uid != 0 or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022:
-                raise ValueError('Unsafe VKMS lifecycle lock.')
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            check_idle()
-            subprocess.run(['/usr/bin/systemctl', 'stop', 'monitorize-vkms.service'], check=True, timeout=45)
-        finally:
-            os.close(fd)
+        # The installer owns the lifecycle lock from its idle check through
+        # service replacement, including recovery after a failed installation.
         result = subprocess.run(['/usr/bin/bash', str(ROOT / 'install.sh'), '--managed-update'], cwd=ROOT)
         if result.returncode:
             return dict(success=False, partial=True, cleanup_pending=True,
                         message='VKMS installation failed. Review the log before retrying.')
-        if service.returncode == 0:
-            subprocess.run(['/usr/bin/systemctl', 'start', 'monitorize-vkms.service'], check=True)
         marker = Path('/var/lib/monitorize-vkms/reboot-required.json')
         reboot = marker.is_file() and json.loads(marker.read_text()).get('boot_id') == Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if lifecycle and not reboot:

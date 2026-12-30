@@ -47,6 +47,22 @@ class AuthorizationTest(unittest.TestCase):
         self.assertFalse(auth.set_enabled(1000, False)['unattended_enabled'])
         self.assertFalse(auth.read(1000)['enabled'])
 
+    def test_abandoned_request_cleanup_does_not_reuse_stale_authority(self):
+        with patch.object(auth, 'read', side_effect=auth.StaleAuthorizationError('expired')), \
+             patch.object(dbus_service, '_execute_helper') as execute:
+            dbus_service._cleanup_abandoned(1000, ['create', '--slot', 'mon2'],
+                                            {'created': True, 'generation': 'previous'})
+        execute.assert_called_once_with(1000, 'destroy', ['destroy', '--slot', 'mon2', '--generation', 'previous'],
+                                        unattended=False)
+
+    def test_setup_rejects_non_ascii_digit_uid(self):
+        from monitorize_vkms import authorization_setup as setup
+        with patch.object(setup.os, 'geteuid', return_value=0), patch.dict(setup.os.environ, {'PKEXEC_UID': '١٠٠٠'}), \
+             patch.object(setup.sys, 'argv', ['setup', 'enable']), patch.object(setup, 'set_enabled') as enroll:
+            with self.assertRaises(ValueError):
+                setup.main()
+            enroll.assert_not_called()
+
     def test_stale_identity_is_not_authorized(self):
         auth.set_enabled(1000, True)
         self.identity.return_value = dict(uid=1000, name='replacement', home_inode=43)

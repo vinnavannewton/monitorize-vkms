@@ -26,17 +26,13 @@ class ManagedInstallTests(unittest.TestCase):
             self.assertEqual(call.kwargs['extra_groups'], [])
         self.assertFalse(any('fetch' in call.args[0] for call in run.call_args_list))
 
-    def test_busy_host_is_not_stopped(self):
-        lock = SimpleNamespace(st_uid=0, st_mode=0o100600, st_nlink=1)
-        with patch.object(m.Path, 'is_file', return_value=True), patch.object(m, 'validate_source'), patch.object(m, 'remote_lifecycle', return_value=None), \
-             patch.object(m.os, 'open', return_value=77), patch.object(m.os, 'close'), \
-             patch.object(m.os, 'fstat', return_value=lock), patch.object(m.fcntl, 'flock'), \
-             patch.object(m, 'check_idle', side_effect=RuntimeError('Foreign active display')), \
-             patch.object(m.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'active', '')) as run:
+    def test_managed_update_delegates_service_control_to_locked_installer(self):
+        with patch.object(m.Path, 'is_file', return_value=True), patch.object(m, 'validate_source'), \
+             patch.object(m, 'remote_lifecycle', return_value=None), \
+             patch.object(m.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
             result = m.install('a' * 40, 1000)
         self.assertFalse(result['success'])
-        self.assertEqual(len(run.call_args_list), 1)
-        self.assertEqual(run.call_args.args[0][1], 'is-active')
+        run.assert_called_once_with(['/usr/bin/bash', str(m.ROOT / 'install.sh'), '--managed-update'], cwd=m.ROOT)
 
 
 class LifecycleCompatibilityTests(unittest.TestCase):

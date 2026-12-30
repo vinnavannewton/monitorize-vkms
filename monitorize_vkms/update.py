@@ -49,9 +49,12 @@ def update(source: str | None = None, *, reinstall: bool = False, uninstall: boo
             raise ValueError("The source path must be the root of the Git checkout.")
         if inspect("remote", "get-url", "origin") not in OFFICIAL_REMOTES:
             raise ValueError("origin must point to the official vinnavannewton/monitorize-vkms repository.")
-        if inspect("branch", "--show-current") != "main":
+        if uninstall and (inspect("diff", "--name-only", "HEAD", "--", script)
+                          or inspect("ls-files", "--", script) != script):
+            raise ValueError("Restore the original uninstall.sh before removal.")
+        if not uninstall and inspect("branch", "--show-current") != "main":
             raise ValueError("Switch the source checkout to main before updating.")
-        if inspect("status", "--porcelain", "--untracked-files=normal"):
+        if not uninstall and inspect("status", "--porcelain", "--untracked-files=normal"):
             raise ValueError("The source checkout has local changes or untracked files. "
                              "Save them before updating; nothing has been discarded.")
         if not (checkout / script).is_file():

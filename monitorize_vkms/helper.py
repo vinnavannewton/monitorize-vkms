@@ -702,6 +702,21 @@ def _select_available_slot(root: Path, logs: list[str]) -> str:
     raise VkmsHelperError("Both Monitorize virtual displays are occupied or reserved.")
 
 
+def _rollback_creation(root, connector, logs, slot, uid, session_id, env, generation, activation_started):
+    lease = _read_lease(slot)
+    if (not lease or lease.get('protected') or lease.get('kind') == 'boot'
+            or lease.get('generation') != generation or lease.get('uid') != uid
+            or lease.get('session') != session_id or lease.get('state') != 'pending'):
+        raise VkmsHelperError('Display ownership changed during creation.')
+    if activation_started:
+        _destroy_slot(root, logs, slot, uid, session_id, env, generation)
+        return
+    _disconnect_connector(connector, logs)
+    if _read(connector / 'status') != CONNECTOR_STATUS_DISCONNECTED:
+        raise VkmsHelperError('Could not confirm the failed output disconnected.')
+    _remove_lease(slot)
+
+
 def _create_request(args, root, logs, uid, session_id, env):
     """Shared mode/identity/activation transaction for managed and named outputs."""
     response = dict(success=True, operation=args.operation, slot=args.slot)
@@ -785,52 +800,63 @@ def _create_request(args, root, logs, uid, session_id, env):
     if getattr(args, 'display_name', None) is not None:
         lease.update(name=args.display_name, slot=args.slot)
     _write_lease(lease, args.slot)
-    changed = _enable_connector(connector, logs, custom_edid)
-    deadline = time.monotonic() + 8.0
-    drm_connector = None
-    while time.monotonic() < deadline:
-        current = monitorize_drm_connectors()
-        candidates = [item for item in current.values()
-                      if item.get("display") == args.slot
-                      and item.get("status") == "connected"
-                      and item.get("edid_sha256") == digest]
-        if len(candidates) == 1:
-            drm_connector = candidates[0]
-            break
-        if len(candidates) > 1:
-            raise VkmsHelperError(f"Multiple DRM connectors match {args.slot}; refusing activation.")
-        time.sleep(0.1)
-    if not drm_connector:
-        raise VkmsHelperError("Monitorize VKMS connected, but its DRM connector did not appear; it remains connected for safe recovery.")
-    if type(drm_connector.get("connector_id")) is not int or drm_connector["connector_id"] <= 0:
-        raise VkmsHelperError("Monitorize DRM connector has no reliable object identity; it remains connected for safe recovery.")
-    lease.update({"connector": drm_connector["name"], "card": drm_connector["card"],
-                  "connector_id": drm_connector.get("connector_id")})
-    _write_lease(lease, args.slot)
-    if args.mode:
-        width, height, refresh = args.mode
-        mode_deadline = time.monotonic() + 5.0
-        while (f"{width}x{height}" not in drm_connector.get("modes", [])
-               and time.monotonic() < mode_deadline):
+    activation_started = False
+    try:
+        changed = _enable_connector(connector, logs, custom_edid)
+        deadline = time.monotonic() + 8.0
+        drm_connector = None
+        while time.monotonic() < deadline:
+            current = monitorize_drm_connectors()
+            candidates = [item for item in current.values()
+                          if item.get("display") == args.slot
+                          and item.get("status") == "connected"
+                          and item.get("edid_sha256") == digest]
+            if len(candidates) == 1:
+                drm_connector = candidates[0]
+                break
+            if len(candidates) > 1:
+                raise VkmsHelperError(f"Multiple DRM connectors match {args.slot}; refusing activation.")
             time.sleep(0.1)
-            refreshed = monitorize_drm_connectors().get(drm_connector["name"])
-            if refreshed and refreshed.get("connector_id") == drm_connector.get("connector_id"):
-                drm_connector = refreshed
-        if f"{width}x{height}" not in drm_connector.get("modes", []):
-            raise VkmsHelperError("Requested mode was not published by the Monitorize DRM connector; it remains connected for safe recovery.")
-        worker_result = _run_worker(uid, env, {
-            "action": "activate", "name": drm_connector["name"],
-            "connector_id": drm_connector.get("connector_id"), "card": drm_connector["card"], "mode": args.mode,
-            "snapshot": snapshot.get("state"),
-        })
-        lease["state"] = "active"
-        lease["desktop"] = worker_result.get("desktop")
+        if not drm_connector:
+            raise VkmsHelperError("Monitorize VKMS connected, but its DRM connector did not appear.")
+        if type(drm_connector.get("connector_id")) is not int or drm_connector["connector_id"] <= 0:
+            raise VkmsHelperError("Monitorize DRM connector has no reliable object identity.")
+        lease.update({"connector": drm_connector["name"], "card": drm_connector["card"],
+                      "connector_id": drm_connector.get("connector_id")})
         _write_lease(lease, args.slot)
-        response["compositor"] = worker_result.get("desktop")
-        response["compositor_details"] = worker_result.get("details", {})
-    else:
-        lease["state"] = "active"
-        _write_lease(lease, args.slot)
+        if args.mode:
+            width, height, refresh = args.mode
+            mode_deadline = time.monotonic() + 5.0
+            while (f"{width}x{height}" not in drm_connector.get("modes", [])
+                   and time.monotonic() < mode_deadline):
+                time.sleep(0.1)
+                refreshed = monitorize_drm_connectors().get(drm_connector["name"])
+                if refreshed and refreshed.get("connector_id") == drm_connector.get("connector_id"):
+                    drm_connector = refreshed
+            if f"{width}x{height}" not in drm_connector.get("modes", []):
+                raise VkmsHelperError("Requested mode was not published by the Monitorize DRM connector.")
+            activation_started = True
+            worker_result = _run_worker(uid, env, {
+                "action": "activate", "name": drm_connector["name"],
+                "connector_id": drm_connector.get("connector_id"), "card": drm_connector["card"], "mode": args.mode,
+                "snapshot": snapshot.get("state"),
+            })
+            lease["state"] = "active"
+            lease["desktop"] = worker_result.get("desktop")
+            _write_lease(lease, args.slot)
+            response["compositor"] = worker_result.get("desktop")
+            response["compositor_details"] = worker_result.get("details", {})
+        else:
+            lease["state"] = "active"
+            _write_lease(lease, args.slot)
+    except Exception as failure:
+        # The lifecycle lock is still held. Before compositor activation there
+        # may be no DRM object ID, so use only our original configfs connector.
+        try:
+            _rollback_creation(root, connector, logs, args.slot, uid, session_id, env, generation, activation_started)
+        except (OSError, VkmsHelperError, ValueError) as cleanup:
+            raise VkmsHelperError(f"{failure} Cleanup needs recovery: {cleanup}") from failure
+        raise
     response.update({"changed": changed, "created": True, "generation": generation,
                      "connector": drm_connector["name"], "card": drm_connector["card"]})
     response.setdefault('changed', changed)

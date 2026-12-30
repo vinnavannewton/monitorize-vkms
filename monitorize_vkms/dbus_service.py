@@ -128,7 +128,12 @@ def _cleanup_abandoned(uid, argv, response):
             command = ['destroy-named', argv[1], '--generation', response['generation']]
         else:
             command = ['destroy', '--slot', argv[2], '--generation', response['generation']]
-        _execute_helper(uid, 'destroy', command, unattended=authorization.read(uid) is not None)
+        try:
+            record = authorization.read(uid)
+        except (OSError, ValueError, authorization.StaleAuthorizationError):
+            # Only undo the exact generation created by this disconnected caller.
+            record = None
+        _execute_helper(uid, 'destroy', command, unattended=record is not None)
 
 
 class MonitorizeVkmsService(dbus.service.Object):

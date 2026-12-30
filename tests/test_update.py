@@ -81,6 +81,17 @@ class UpdateTest(unittest.TestCase):
     def assert_no_install(self):
         self.assertFalse(any(call[0] == "sudo" for call in self.calls))
 
+    def test_uninstall_only_requires_the_removal_script_to_be_clean(self):
+        self.run_git("-C", str(self.checkout), "checkout", "--detach")
+        notes = self.checkout / 'notes'
+        notes.write_text('unrelated work')
+        self.assertEqual(self.run_update(['uninstall'])[0], 0)
+        self.assertEqual(notes.read_text(), 'unrelated work')
+        (self.checkout / 'uninstall.sh').write_text('modified')
+        result, _, errors = self.run_update(['uninstall'])
+        self.assertEqual(result, 1)
+        self.assertIn('Restore the original uninstall.sh', errors)
+
     def test_uninstall_runs_existing_script_without_fetch_or_build(self):
         result, output, errors = self.run_update(["uninstall"])
         self.assertEqual(result, 0, errors)

@@ -45,5 +45,5 @@ class RecoveryAdmissionTests(unittest.TestCase):
     def test_pending_recovery_blocks_other_operations(self):
         from monitorize_vkms import recovery
         with patch.object(recovery,'read_gate',return_value=dict(uid=1000,token='fixed')),patch.dict(recovery.os.environ,{},clear=True):
-            with self.assertRaisesRegex(RuntimeError,'in progress'):recovery.check_admission()
+            with self.assertRaisesRegex(RuntimeError,'in progress.*retry host recovery'):recovery.check_admission()
             with patch.dict(recovery.os.environ,MONITORIZE_VKMS_RECOVERY_TOKEN='fixed'):recovery.check_admission()

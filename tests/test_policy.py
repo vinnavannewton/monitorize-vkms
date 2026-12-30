@@ -16,6 +16,13 @@ HELPER_PATH = "/usr/libexec/monitorize-vkms/monitorize-vkms-helper"
 
 
 class TestPolkitPolicy(unittest.TestCase):
+    def test_unique_dbus_methods(self):
+        xml = next(POLICY.parent.glob('*.xml'))
+        names = [method.attrib['name'] for method in ET.parse(xml).findall('./interface/method')]
+        self.assertIn('CreateDisplayUnattended', names)
+        self.assertIn('GetAuthorizationState', names)
+        self.assertEqual(len(names), len(set(names)))
+
     def test_helper_operations_have_scoped_authorization(self):
         root = ET.parse(POLICY).getroot()
         actions = {action.attrib["id"]: action for action in root.findall("action")}

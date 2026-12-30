@@ -33,6 +33,10 @@ def _make_headers(root: Path, kernel: str, *, complete: bool = True) -> Path:
 
 
 class KernelHeadersDetectionTests(unittest.TestCase):
+    def test_manjaro_uses_versioned_headers(self):
+        info = kernel_headers.inspect_kernel_headers('6.12.25-1-MANJARO', distro_family='arch')
+        self.assertEqual(info['header_package'], 'linux612-headers')
+
     def test_present_headers_detected_for_stock_and_custom_kernels(self):
         for kernel in ('7.3.10-arch1-1', '7.3.10-custom-mykernel'):
             with self.subTest(kernel=kernel), tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +114,8 @@ class KernelHeadersDetectionTests(unittest.TestCase):
                 self.assertEqual(info['install_command'], '')
                 self.assertIn(kernel, info['message'])
                 self.assertIn('custom kernel', info['message'].lower())
-                self.assertIn('dkms install -m monitorize-vkms -v 1.6', info['message'])
+                self.assertNotIn('sudo dkms install', info['message'])
+                self.assertIn('sudo monitorize-vkms rebuild --kernel ' + kernel, info['message'])
                 notice = kernel_headers.format_missing_headers_notice(info)
                 self.assertIn('DKMS sources and host services installed successfully', notice)
                 self.assertIn(kernel, notice)

@@ -14,6 +14,13 @@ from monitorize_vkms.compositor import kde_activate_vkms
 
 
 class TestCli(unittest.TestCase):
+    def test_invalid_managed_display_returns_json_error(self):
+        from monitorize_vkms.cli import cmd_remove_managed
+        output = io.StringIO()
+        with patch('monitorize_vkms.cli.helper_response', side_effect=ValueError('Invalid slot')), contextlib.redirect_stdout(output):
+            self.assertEqual(cmd_remove_managed(SimpleNamespace(display='invalid', json=True)), 1)
+        self.assertFalse(json.loads(output.getvalue())['success'])
+
     def test_cli_help(self):
         f = io.StringIO()
         with contextlib.redirect_stdout(f):
