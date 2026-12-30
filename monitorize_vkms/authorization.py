@@ -88,7 +88,7 @@ def state(uid):
         return dict(success=True, authorization_version=VERSION, unattended_enabled=False,
                     repair_required=True,
                     message='VKMS authorization needs renewal. Enable it again to authorize this account.')
-    except (ValueError, PermissionError, OSError) as exc:
+    except (ValueError, PermissionError, OSError, KeyError) as exc:
         return dict(success=False, authorization_version=VERSION, unattended_enabled=False,
                     repair_required=True, message=str(exc))
     return dict(success=True, authorization_version=VERSION,

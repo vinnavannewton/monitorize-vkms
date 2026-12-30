@@ -153,6 +153,43 @@ def _cleanup_state_files(*, root=Path('/'), purge=False) -> None:
         pass
 
 
+def _cleanup_old_dkms_versions() -> None:
+    """Unregister superseded DKMS versions and orphaned metadata on full package removal."""
+    from monitorize_vkms import kernel_build
+    try:
+        fd = kernel_build.maintenance_lock(wait_seconds=2.0)
+    except (BlockingIOError, OSError, ValueError) as error:
+        print(f'[Monitorize VKMS] Skipping old DKMS cleanup ({error}).', file=sys.stderr)
+        return
+    try:
+        if shutil.which('dkms') is not None:
+            for entry in kernel_build._old_dkms_versions():
+                if not (entry / 'source' / 'dkms.conf').is_file():
+                    continue
+                try:
+                    result = subprocess.run(
+                        ['dkms', 'remove', '-m', 'monitorize-vkms', '-v', entry.name, '--all'],
+                        capture_output=True, text=True, check=False, timeout=60,
+                    )
+                    if result.returncode != 0:
+                        detail = (result.stderr or result.stdout or f'exit {result.returncode}').strip()
+                        print(
+                            f'[Monitorize VKMS] Warning: dkms remove for {entry.name} returned '
+                            f'{result.returncode}: {detail}',
+                            file=sys.stderr,
+                        )
+                except (OSError, subprocess.SubprocessError) as error:
+                    print(
+                        f'[Monitorize VKMS] Warning: dkms remove for old version {entry.name} failed: {error}',
+                        file=sys.stderr,
+                    )
+        kernel_build.purge_dangling_dkms_versions()
+    except (OSError, ValueError) as error:
+        print(f'[Monitorize VKMS] Warning: old DKMS cleanup failed: {error}', file=sys.stderr)
+    finally:
+        os.close(fd)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('pre-remove', 'pre-upgrade', 'post-install', 'post-remove'))
@@ -181,6 +218,8 @@ def main() -> int:
             if args.action == 'pre-remove':
                 for unit in ('monitorize-vkms-bootstrap.service', 'monitorize-vkms-kernel-build.timer'):
                     subprocess.run(['systemctl', 'disable', unit], check=False)
+        if args.action == 'pre-remove':
+            _cleanup_old_dkms_versions()
     elif args.action == 'post-install':
         shadowed = _shadowed_source_files()
         if shadowed:

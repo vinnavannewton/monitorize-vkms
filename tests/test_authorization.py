@@ -203,6 +203,35 @@ class AuthorizationTest(unittest.TestCase):
         self.assertFalse(insecure['unattended_enabled'])
         self.assertTrue(insecure['repair_required'])
 
+    def test_authorization_state_returns_structured_failure_when_uid_missing_from_passwd(self):
+        auth.set_enabled(1000, True)
+        self.identity.side_effect = KeyError('getpwuid(): uid not found: 1000')
+        missing = auth.state(1000)
+        self.assertFalse(missing['success'])
+        self.assertFalse(missing['unattended_enabled'])
+        self.assertTrue(missing['repair_required'])
+        self.assertIn('1000', missing['message'])
+
+    def test_real_identity_missing_passwd_entry_handled_by_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth_dir = Path(directory) / 'authorization'
+            auth_dir.mkdir(mode=0o700)
+            (auth_dir / '1000.json').write_text(json.dumps({
+                'version': auth.VERSION,
+                'identity': {'uid': 1000, 'name': 'test', 'home': '/tmp', 'home_inode': 42},
+                'enabled': True,
+            }))
+            (auth_dir / '1000.json').chmod(0o600)
+            with patch.object(auth, 'DIRECTORY', auth_dir), \
+                 patch.object(auth, 'OWNER_UID', os.getuid()):
+                # Bypass setUp's identity mock to exercise pwd.getpwuid KeyError directly.
+                self.identity.side_effect = lambda u: auth.pwd.getpwuid(u)
+                with patch.object(auth.pwd, 'getpwuid', side_effect=KeyError('getpwuid(): uid not found: 1000')):
+                    result = auth.state(1000)
+            self.assertFalse(result['success'])
+            self.assertFalse(result['unattended_enabled'])
+            self.assertTrue(result['repair_required'])
+
     def test_read_only_queries_use_dedicated_executor_when_mutating_pool_is_busy(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor

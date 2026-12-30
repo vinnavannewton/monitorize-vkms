@@ -327,6 +327,9 @@ def signing_check(module):
     )
 
 
+_DKMS_VERSION_RE = re.compile(r'[0-9]+(?:\.[0-9]+){1,2}')
+
+
 def _old_dkms_versions():
     """Registered DKMS versions other than the one this package ships."""
     try:
@@ -336,7 +339,7 @@ def _old_dkms_versions():
         return []
     return [entry for entry in entries
             if entry.name != __version__ and not entry.is_symlink() and entry.is_dir()
-            and re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}', entry.name)]
+            and _DKMS_VERSION_RE.fullmatch(entry.name)]
 
 
 def purge_dangling_dkms_versions():
@@ -368,6 +371,28 @@ def purge_dangling_dkms_versions():
                 link.unlink()
         shutil.rmtree(entry)
         removed.append(entry.name)
+    try:
+        trusted_directory(DKMS_TREE)
+        links = list(DKMS_TREE.glob('kernel-*-*'))
+    except FileNotFoundError:
+        return removed
+    for link in links:
+        if not link.is_symlink():
+            continue
+        target = link.readlink()
+        if not target.is_absolute():
+            target = DKMS_TREE / target
+        if '..' in target.parts or not target.is_relative_to(DKMS_TREE):
+            continue
+        rel = target.relative_to(DKMS_TREE)
+        if not rel.parts:
+            continue
+        version = rel.parts[0]
+        if version == __version__ or not _DKMS_VERSION_RE.fullmatch(version):
+            continue
+        version_dir = DKMS_TREE / version
+        if not version_dir.exists() and not version_dir.is_symlink():
+            link.unlink()
     return removed
 
 

@@ -517,6 +517,43 @@ class DanglingDkmsUpgradeTests(unittest.TestCase):
             self.assertTrue(foreign.is_symlink())
             self.assertTrue((tree / 'backup').is_dir())
 
+    def test_purge_unlinks_orphaned_slot_links_after_version_dir_deleted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / 'dkms'
+            tree.mkdir()
+            (root / 'src16').mkdir()
+            (root / 'src16' / 'dkms.conf').touch()
+            (tree / '1.6').mkdir()
+            (tree / '1.6' / 'source').symlink_to(root / 'src16')
+
+            orphan_rel = tree / 'kernel-k1-x86_64'
+            orphan_abs = tree / 'kernel-k2-x86_64'
+            current_slot = tree / 'kernel-k3-x86_64'
+            non_ver_slot = tree / 'kernel-k4-x86_64'
+            escape_slot = tree / 'kernel-k5-x86_64'
+            outside_slot = tree / 'kernel-k6-x86_64'
+            live_old_slot = tree / 'kernel-k7-x86_64'
+
+            orphan_rel.symlink_to('1.7/k1/x86_64')
+            orphan_abs.symlink_to(tree / '1.7.1' / 'k2' / 'x86_64')
+            current_slot.symlink_to(f'{worker.__version__}/k3/x86_64')
+            non_ver_slot.symlink_to('backup/k4/x86_64')
+            escape_slot.symlink_to('../1.7/k5/x86_64')
+            outside_slot.symlink_to(root / 'outside' / '1.7' / 'k6' / 'x86_64')
+            live_old_slot.symlink_to('1.6/k7/x86_64')
+
+            with patch.object(worker, 'DKMS_TREE', tree), patch.object(worker, 'trusted_directory'):
+                self.assertEqual(worker.purge_dangling_dkms_versions(), [])
+
+            self.assertFalse(orphan_rel.is_symlink())
+            self.assertFalse(orphan_abs.is_symlink())
+            self.assertTrue(current_slot.is_symlink())
+            self.assertTrue(non_ver_slot.is_symlink())
+            self.assertTrue(escape_slot.is_symlink())
+            self.assertTrue(outside_slot.is_symlink())
+            self.assertTrue(live_old_slot.is_symlink())
+
     def test_prepare_purges_dangling_before_install_and_removes_live_old_versions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
