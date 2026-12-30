@@ -65,10 +65,99 @@ def assert_upgrade_safe(target_version):
         assert_removal_safe()
 
 
+def _shadowed_source_files(root=Path('/')):
+    """Detect /etc unit or D-Bus policy files from a source install shadowing native files."""
+    root = Path(root)
+    pairs = (
+        ('etc/systemd/system/monitorize-vkms.service', 'usr/lib/systemd/system/monitorize-vkms.service'),
+        ('etc/systemd/system/monitorize-vkms-bootstrap.service', 'usr/lib/systemd/system/monitorize-vkms-bootstrap.service'),
+        ('etc/systemd/system/monitorize-vkms-kernel-build.service', 'usr/lib/systemd/system/monitorize-vkms-kernel-build.service'),
+        ('etc/systemd/system/monitorize-vkms-kernel-build.timer', 'usr/lib/systemd/system/monitorize-vkms-kernel-build.timer'),
+        ('etc/dbus-1/system.d/io.github.vinnavannewton.MonitorizeVkms1.conf',
+         'usr/share/dbus-1/system.d/io.github.vinnavannewton.MonitorizeVkms1.conf'),
+    )
+    shadowed = []
+    for etc_rel, usr_rel in pairs:
+        etc_path = root / etc_rel
+        usr_path = root / usr_rel
+        if etc_path.exists() and usr_path.exists():
+            shadowed.append('/' + etc_rel)
+    return shadowed
+
+
+def _service_is_idle() -> bool:
+    """Return True only when zero VKMS leases, connected outputs, or remote-login units are active."""
+    run_dir = Path('/run/monitorize-vkms')
+    for slot in ('mon1', 'mon2', *named_slots(run_dir)):
+        if read_lease(run_dir, slot) is not None:
+            return False
+    for connector in Path('/sys/class/drm').glob('card*-*'):
+        try:
+            if '/faux/monitorize' in str((connector / 'device').resolve()):
+                if (connector / 'status').read_text().strip() == 'connected':
+                    return False
+        except OSError:
+            return False
+    settings = read_enrollment()
+    if not (settings and not enrollment_uses_vkms(settings)):
+        active = subprocess.run(
+            ['systemctl', 'list-units', '--all', '--no-legend', '--plain', '--no-pager',
+             '--state=active,activating,deactivating', 'monitorize-remote-login*.service'],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+        if active.returncode != 0 or active.stdout.strip():
+            return False
+    return True
+
+
+def _try_restart_service_if_idle() -> None:
+    """Restart monitorize-vkms.service on upgrade ONLY when active and completely idle."""
+    if not Path('/run/systemd/system').is_dir() or shutil.which('systemctl') is None:
+        return
+    active = subprocess.run(
+        ['systemctl', 'is-active', '--quiet', 'monitorize-vkms.service'],
+        capture_output=True, text=True, check=False, timeout=10,
+    )
+    if active.returncode != 0:
+        return
+    from monitorize_vkms import kernel_build
+    try:
+        fd = kernel_build.maintenance_lock(wait_seconds=2.0)
+    except (BlockingIOError, OSError, ValueError):
+        print('[Monitorize VKMS] Skipping monitorize-vkms.service restart (maintenance lock busy).',
+              file=sys.stderr)
+        return
+    try:
+        if not _service_is_idle():
+            print('[Monitorize VKMS] Leaving running monitorize-vkms.service untouched '
+                  '(active displays or remote-login sessions detected).', file=sys.stderr)
+            return
+        subprocess.run(['systemctl', 'try-restart', 'monitorize-vkms.service'], check=False, timeout=30)
+    finally:
+        os.close(fd)
+
+
+def _cleanup_state_files(*, root=Path('/'), purge=False) -> None:
+    """Remove transient VKMS build/reboot state on uninstall; authorization only on purge."""
+    state_dir = Path(root) / 'var/lib/monitorize-vkms'
+    shutil.rmtree(state_dir / 'kernel-builds', ignore_errors=True)
+    try:
+        (state_dir / 'reboot-required.json').unlink()
+    except OSError:
+        pass
+    if purge:
+        shutil.rmtree(state_dir / 'authorization', ignore_errors=True)
+    try:
+        state_dir.rmdir()
+    except OSError:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('pre-remove', 'pre-upgrade', 'post-install', 'post-remove'))
     parser.add_argument('--target-version')
+    parser.add_argument('--purge', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise PermissionError('Package maintenance requires root.')
@@ -80,12 +169,26 @@ def main() -> int:
     if args.action in ('pre-upgrade', 'pre-remove'):
         # Older installations have no worker units. Do not reject their upgrade.
         if Path('/run/systemd/system').is_dir() and shutil.which('systemctl') is not None:
-            for unit in ('monitorize-vkms-kernel-build.timer', 'monitorize-vkms-kernel-build.service'):
+            units = ['monitorize-vkms-kernel-build.timer', 'monitorize-vkms-kernel-build.service']
+            if args.action == 'pre-remove':
+                units.append('monitorize-vkms.service')
+            for unit in units:
                 loaded = subprocess.run(['systemctl', 'show', unit, '--property=LoadState', '--value'],
                                         capture_output=True, text=True, check=False)
                 if loaded.stdout.strip() == 'loaded':
                     subprocess.run(['systemctl', 'stop', unit], check=True)
+            if args.action == 'pre-remove':
+                for unit in ('monitorize-vkms-bootstrap.service', 'monitorize-vkms-kernel-build.timer'):
+                    subprocess.run(['systemctl', 'disable', unit], check=False)
     elif args.action == 'post-install':
+        shadowed = _shadowed_source_files()
+        if shadowed:
+            print(
+                '[Monitorize VKMS] Warning: legacy source-install files in /etc shadow the packaged '
+                'systemd/D-Bus files: ' + ', '.join(shadowed) + '. '
+                'Remove those /etc copies and run "sudo systemctl daemon-reload" to use the native package files.',
+                file=sys.stderr,
+            )
         has_dkms = shutil.which('dkms') is not None
         if has_dkms:
             Path('/var/lib/dkms').mkdir(parents=True, exist_ok=True)
@@ -114,7 +217,9 @@ def main() -> int:
                            check=systemd_running)
         if has_dkms:
             _post_install_running_kernel(__version__)
+        _try_restart_service_if_idle()
     elif args.action == 'post-remove':
+        _cleanup_state_files(purge=args.purge)
         if Path('/run/systemd/system').is_dir() and shutil.which('systemctl') is not None:
             subprocess.run(['systemctl', 'daemon-reload'], check=True)
     return 0

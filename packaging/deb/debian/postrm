@@ -1,11 +1,16 @@
 #!/bin/sh
 set -e
-if [ "$1" = remove ]; then
-    if command -v dkms >/dev/null 2>&1 && [ -d /var/lib/dkms/monitorize-vkms ]; then
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    if [ "$1" = remove ] && command -v dkms >/dev/null 2>&1 && [ -d /var/lib/dkms/monitorize-vkms ]; then
         set +e
         dkms remove -m monitorize-vkms -v 1.8 --all
         set -e
     fi
+    rm -rf /var/lib/monitorize-vkms/kernel-builds /var/lib/monitorize-vkms/reboot-required.json || true
+    if [ "$1" = purge ]; then
+        rm -rf /var/lib/monitorize-vkms/authorization || true
+    fi
+    rmdir /var/lib/monitorize-vkms 2>/dev/null || true
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
     fi

@@ -63,8 +63,12 @@ fi
 /usr/bin/python3 -I /usr/lib/monitorize-vkms/monitorize_vkms/package_maintenance.py post-install
 
 %postun
-if [ "$1" = 0 ] && command -v dkms >/dev/null 2>&1 && [ -d "/var/lib/dkms/monitorize-vkms/%{version}" ]; then
-    dkms remove -m monitorize-vkms -v %{version} --all || true
+if [ "$1" = 0 ]; then
+    if command -v dkms >/dev/null 2>&1 && [ -d "/var/lib/dkms/monitorize-vkms/%{version}" ]; then
+        dkms remove -m monitorize-vkms -v %{version} --all || true
+    fi
+    rm -rf /var/lib/monitorize-vkms/kernel-builds /var/lib/monitorize-vkms/reboot-required.json || true
+    rmdir /var/lib/monitorize-vkms 2>/dev/null || true
 fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true

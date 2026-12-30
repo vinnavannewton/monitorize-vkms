@@ -47,3 +47,99 @@ class PackageUpgradeGuardTests(unittest.TestCase):
         self.assertIn('pre-upgrade --target-version %{version}', spec.split('%pretrans',1)[1].split('%preun',1)[0])
         self.assertIn('pre-remove', spec.split('%preun',1)[1])
         self.assertIn('pre-upgrade --target-version "$2"', (ROOT/'packaging/deb/debian/prerm').read_text())
+
+    def test_pre_remove_stops_service_and_disables_units_after_safety_check(self):
+        import subprocess as sp
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ['systemctl', 'show']:
+                return sp.CompletedProcess(cmd, 0, 'loaded\n', '')
+            return sp.CompletedProcess(cmd, 0, '', '')
+
+        with patch('sys.argv', ['package_maintenance.py', 'pre-remove']), \
+             patch.object(maintenance.os, 'geteuid', return_value=0), \
+             patch.object(maintenance, 'assert_removal_safe') as safe, \
+             patch.object(maintenance.Path, 'is_dir', return_value=True), \
+             patch.object(maintenance.shutil, 'which', return_value='/usr/bin/systemctl'), \
+             patch.object(maintenance.subprocess, 'run', side_effect=fake_run):
+            self.assertEqual(maintenance.main(), 0)
+            safe.assert_called_once()
+        self.assertIn(['systemctl', 'stop', 'monitorize-vkms.service'], calls)
+        self.assertIn(['systemctl', 'disable', 'monitorize-vkms-bootstrap.service'], calls)
+        self.assertIn(['systemctl', 'disable', 'monitorize-vkms-kernel-build.timer'], calls)
+
+    def test_try_restart_service_if_idle_respects_active_displays(self):
+        import os
+        import subprocess as sp
+        from monitorize_vkms import kernel_build
+
+        for idle in (True, False):
+            with self.subTest(idle=idle):
+                rfd, wfd = os.pipe()
+                os.close(wfd)
+                calls = []
+
+                def fake_run(cmd, **kwargs):
+                    calls.append(cmd)
+                    return sp.CompletedProcess(cmd, 0, '', '')
+
+                with patch.object(maintenance.Path, 'is_dir', return_value=True), \
+                     patch.object(maintenance.shutil, 'which', return_value='/usr/bin/systemctl'), \
+                     patch.object(kernel_build, 'maintenance_lock', return_value=rfd), \
+                     patch.object(maintenance, '_service_is_idle', return_value=idle), \
+                     patch.object(maintenance.subprocess, 'run', side_effect=fake_run):
+                    maintenance._try_restart_service_if_idle()
+                restarted = ['systemctl', 'try-restart', 'monitorize-vkms.service'] in calls
+                self.assertEqual(restarted, idle)
+
+    def test_cleanup_state_files_preserves_authorization_unless_purged(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / 'var/lib/monitorize-vkms'
+            (state / 'kernel-builds').mkdir(parents=True)
+            (state / 'kernel-builds/6.12.json').write_text('{}')
+            (state / 'reboot-required.json').write_text('{}')
+            (state / 'authorization').mkdir(parents=True)
+            (state / 'authorization/1000.json').write_text('{}')
+
+            maintenance._cleanup_state_files(root=root, purge=False)
+            self.assertFalse((state / 'kernel-builds').exists())
+            self.assertFalse((state / 'reboot-required.json').exists())
+            self.assertTrue((state / 'authorization/1000.json').is_file())
+
+            maintenance._cleanup_state_files(root=root, purge=True)
+            self.assertFalse((state / 'authorization').exists())
+
+    def test_shadowed_source_files_detected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for rel in (
+                'etc/systemd/system/monitorize-vkms.service',
+                'usr/lib/systemd/system/monitorize-vkms.service',
+                'etc/dbus-1/system.d/io.github.vinnavannewton.MonitorizeVkms1.conf',
+                'usr/share/dbus-1/system.d/io.github.vinnavannewton.MonitorizeVkms1.conf',
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('unit')
+            shadowed = maintenance._shadowed_source_files(root=root)
+            self.assertEqual(shadowed, [
+                '/etc/systemd/system/monitorize-vkms.service',
+                '/etc/dbus-1/system.d/io.github.vinnavannewton.MonitorizeVkms1.conf',
+            ])
+
+    def test_post_remove_scripts_clean_state_and_only_deb_purge_removes_auth(self):
+        postrm = (ROOT / 'packaging/deb/debian/postrm').read_text()
+        self.assertIn('/var/lib/monitorize-vkms/kernel-builds', postrm)
+        self.assertIn('/var/lib/monitorize-vkms/authorization', postrm)
+        self.assertIn('purge', postrm)
+        spec = (ROOT / 'packaging/rpm/monitorize-vkms.spec').read_text()
+        self.assertIn('/var/lib/monitorize-vkms/kernel-builds', spec)
+        self.assertNotIn('/var/lib/monitorize-vkms/authorization', spec)
+        arch = (ROOT / 'packaging/arch/monitorize-vkms.install').read_text()
+        self.assertIn('/var/lib/monitorize-vkms/kernel-builds', arch)
+        self.assertNotIn('/var/lib/monitorize-vkms/authorization', arch)
