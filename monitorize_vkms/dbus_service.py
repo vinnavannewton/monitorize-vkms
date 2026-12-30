@@ -57,6 +57,9 @@ def _request(sender: str, uid: int, action: str, argv: list[str], interactive=Tr
              '--system-bus-name', sender, '--allow-user-interaction'],
             capture_output=True, text=True, timeout=90, check=False)
         if checked.returncode:
+            detail = ' '.join(((checked.stderr or '') + '\n' + (checked.stdout or '')).split()).strip()
+            if detail:
+                raise PermissionError(f'Polkit denied the Monitorize VKMS request: {detail[:400]}')
             raise PermissionError('Polkit denied the Monitorize VKMS request.')
     result = _execute_helper(uid, action, argv, unattended=bool(enrolled or (record and cleanup)))
     if action == 'capability':

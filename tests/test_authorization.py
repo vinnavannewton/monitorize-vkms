@@ -156,3 +156,13 @@ class AuthorizationTest(unittest.TestCase):
         with patch.object(auth, 'DIRECTORY', link / 'authorization'):
             with self.assertRaises(PermissionError):
                 auth.set_enabled(1000, True)
+
+    def test_pkcheck_stderr_is_preserved_for_missing_agent_detection(self):
+        from subprocess import CompletedProcess
+        err_result = CompletedProcess(
+            [], 1, stdout='', stderr='No authentication agent found for this session.\n'
+        )
+        with patch.object(dbus_service.authorization, 'read', return_value=None), \
+             patch.object(dbus_service.subprocess, 'run', return_value=err_result):
+            with self.assertRaisesRegex(PermissionError, 'No authentication agent found'):
+                dbus_service._request(':1.1', 1000, 'create', ['create'], interactive=True)
