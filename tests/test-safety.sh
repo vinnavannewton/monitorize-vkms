@@ -20,7 +20,9 @@ assert_not_contains() {
 	fi
 }
 
-bash -n \
+# With a script argument, bash treats subsequent paths as positional
+# parameters. Parse each entry separately so every hook is actually checked.
+for script in \
 	"${ROOT}/install.sh" \
 	"${ROOT}/uninstall.sh" \
 	"${ROOT}/scripts/monitorize-vkms-bootstrap.sh" \
@@ -29,7 +31,16 @@ bash -n \
 	"${ROOT}/scripts/monitorize-vkms-cli" \
 	"${ROOT}/hooks/45-monitorize-vkms.install" \
 	"${ROOT}/hooks/zz-monitorize-vkms-kernel" \
-	"${ROOT}/hooks/monitorize-vkms-kernel-hook"
+	"${ROOT}/hooks/monitorize-vkms-kernel-hook" \
+	"${ROOT}/packaging/arch/monitorize-vkms.install" \
+	"${ROOT}/packaging/build-packages.sh" \
+	"${ROOT}/packaging/arch/PKGBUILD"
+do
+    bash -n "$script"
+done
+for hook in postinst prerm postrm; do
+    sh -n "${ROOT}/packaging/deb/debian/$hook"
+done
 
 for package_manager in dnf apt apt-get pacman zypper; do
 	if grep -Eq "^[[:space:]]*(sudo[[:space:]]+)?${package_manager}[[:space:]]" "${ROOT}/install.sh"; then
