@@ -1,6 +1,6 @@
 # monitorize-vkms
 
-[![Version 1.8](https://img.shields.io/badge/version-1.8-blue)](VERSION)
+[![Version 1.9](https://img.shields.io/badge/version-1.9-blue)](VERSION)
 
 Standalone virtual display tool and out-of-tree VKMS kernel module for Linux.
 
