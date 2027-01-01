@@ -1,3 +1,9 @@
+monitorize-vkms (2.0-1) unstable; urgency=medium
+
+  * Release Monitorize VKMS 2.0.
+
+ -- vinnavannewton <me@vinnavan.com>  Fri, 01 Jan 2027 21:22:08 +0530
+
 monitorize-vkms (1.9-1) unstable; urgency=medium
 
   * Release Monitorize VKMS 1.9.

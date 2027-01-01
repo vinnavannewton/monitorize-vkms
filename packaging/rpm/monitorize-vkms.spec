@@ -1,5 +1,5 @@
 Name: monitorize-vkms
-Version: 1.9
+Version: 2.0
 Release: 1%{?dist}
 Summary: Monitorize virtual display host with protected remote-login lifecycle (DKMS)
 License: GPL-2.0-only
@@ -98,6 +98,9 @@ fi
 %license LICENSE
 
 %changelog
+* Fri Jan 01 2027 vinnavannewton <me@vinnavan.com> - 2.0-1
+- Release Monitorize VKMS 2.0.
+
 * Wed Dec 30 2026 vinnavannewton <me@vinnavan.com> - 1.9-1
 - Release Monitorize VKMS 1.9.
 

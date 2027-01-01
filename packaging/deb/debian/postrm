@@ -3,7 +3,7 @@ set -e
 if [ "$1" = remove ] || [ "$1" = purge ]; then
     if [ "$1" = remove ] && command -v dkms >/dev/null 2>&1 && [ -d /var/lib/dkms/monitorize-vkms ]; then
         set +e
-        dkms remove -m monitorize-vkms -v 1.9 --all
+        dkms remove -m monitorize-vkms -v 2.0 --all
         set -e
     fi
     rm -rf /var/lib/monitorize-vkms/kernel-builds /var/lib/monitorize-vkms/reboot-required.json || true
