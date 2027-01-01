@@ -5,8 +5,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import stat
+
+_PACKAGE_ROOT = str(Path(__file__).resolve().parents[1])
+if _PACKAGE_ROOT not in sys.path:
+    sys.path.insert(0, _PACKAGE_ROOT)
 
 from monitorize_vkms.kernel_headers import inspect_kernel_headers
 from monitorize_vkms.secure_boot import check_secure_boot_trust

@@ -163,3 +163,15 @@ class VerificationTests(unittest.TestCase):
         self.write('/usr/lib/monitorize-vkms/source-checkout', '/home/user/monitorize-vkms\n')
         src = verify(root=self.root, kernel='test-kernel', run=self.probe)
         self.assertEqual(src['install_method'], 'source')
+
+    def test_direct_isolated_script_execution_imports_package(self):
+        import sys
+        script = Path(__file__).resolve().parents[1] / 'monitorize_vkms' / 'verification.py'
+        res = subprocess.run(
+            [sys.executable, '-I', '-B', str(script), '--help'],
+            capture_output=True,
+            text=True,
+            cwd=tempfile.gettempdir(),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn('ModuleNotFoundError', res.stderr)
